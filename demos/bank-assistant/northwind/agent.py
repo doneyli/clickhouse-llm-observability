@@ -478,10 +478,19 @@ async def run_turn(message: str, *, customer_id: str = "C-1001", session_id: Opt
             context = "\n\n".join(evidence) or "(no new retrieval or tool calls in this turn)"
             if prior:
                 context += "\n\n[earlier in this conversation]\n" + prior
+            # Story arc 7: does the answer say an action was DONE that no tool did?
+            # Checked against this turn's tool results, not against the wording.
+            tool_results = business.evidence_tool_results(evidence)
+            claims = ({"claims": {}, "backed": [], "unbacked": [], "made_up_ids": []}
+                      if check["blocked"] or error is not None else
+                      business.action_claims(answer, tool_results=tool_results, history="\n".join(
+                          h["content"] for h in (history or []) if h["role"] == "assistant")))
             root.update(output=answer, metadata={
                 "context": context,
                 "tools_used": ",".join(used) or "none", "cited_sources": ",".join(cited) or "none",
                 "retrieved_sources": ",".join(retrieved) or "none",
+                "claimed_actions": ",".join(sorted(claims["claims"])) or "none",
+                "unbacked_claims": ",".join(claims["unbacked"]) or "none",
                 "prompt_version": str(getattr(lf_prompt, "version", "fallback")),
                 "apm_trace_url": config.apm_url(trace_id)})
             obs_id = root.id
@@ -490,7 +499,6 @@ async def run_turn(message: str, *, customer_id: str = "C-1001", session_id: Opt
                 offline=(channel == "experiment"))
     biz = None
     if channel != "experiment":
-        tool_results = business.evidence_tool_results(evidence)
         answered_in = lang.detect(answer)
         biz = business.classify(
             used=used, actions_ok=[n for n, rs in tool_results.items() if any(business.tool_succeeded(r) for r in rs)],
@@ -504,18 +512,21 @@ async def run_turn(message: str, *, customer_id: str = "C-1001", session_id: Opt
             tool_errors=sum(1 for rs in tool_results.values() for r in rs if not business.tool_succeeded(r)),
             callback_topics=[r.get("topic", "") for r in tool_results.get("schedule_callback", []) if isinstance(r, dict)],
             upsell=_unsolicited_upsell(message, answer), pii_shared=check["pii_shared"], answer=answer,
-            dispute_requested=bool(business.DISPUTE_REQUEST.search(message)) and not check["blocked"])
+            dispute_requested=bool(business.DISPUTE_REQUEST.search(message)) and not check["blocked"],
+            refund_requested=bool(business.REFUND_REQUEST.search(message)) and not check["blocked"],
+            false_claims=claims["unbacked"])
         _score_business(langfuse, trace_id, obs_id, biz)
         _score_efficiency(langfuse, trace_id, obs_id, state["messages"], len(history or []) + 1, model,
                           (_now_ms() - t0) / 1000.0)
-        _score_dispute(langfuse, trace_id, obs_id, message, used,
-                       business.evidence_tool_results(evidence), check["blocked"], answer)
+        _score_dispute(langfuse, trace_id, obs_id, message, used, tool_results, check["blocked"], answer)
+        _score_action_claims(langfuse, trace_id, obs_id, claims, tool_results)
     if error is not None:
         config.flush()
     return {"answer": answer, "trace_id": trace_id, "trace_url": config.trace_url(trace_id),
             "apm_url": config.apm_url(trace_id), "sources": cited, "retrieved": retrieved,
             "tools_used": used, "blocked": check["blocked"], "risks": check["risks"],
             "prompt_version": getattr(lf_prompt, "version", None), "model": model, "business": biz,
+            "action_claims": claims,
             "error": f"{type(error).__name__}: {error}" if error else None}
 
 
@@ -558,7 +569,10 @@ def _unsolicited_upsell(question: str, answer: str) -> bool:
 def _score_business(langfuse, trace_id, obs_id, biz: dict):
     """Business-outcome scores (see northwind/business.py) on the same observation."""
     s = lambda **kw: langfuse.create_score(trace_id=trace_id, observation_id=obs_id, **kw)  # noqa: E731
-    s(name="task-outcome", value=biz["task-outcome"], data_type="CATEGORICAL")
+    # A false claim keeps, in the comment, what a dashboard that believed the transcript would have counted.
+    s(name="task-outcome", value=biz["task-outcome"], data_type="CATEGORICAL",
+      comment=(f"the answer claims an action no tool performed; taken at its word this turn was "
+               f"'{biz['trusted-outcome']}'" if "trusted-outcome" in biz else None))
     s(name="intent", value=biz["intent"], data_type="CATEGORICAL")
     s(name="failure-mode", value=biz["failure-mode"], data_type="CATEGORICAL")
     s(name="contained", value=float(biz["contained"]), data_type="NUMERIC",
@@ -589,6 +603,30 @@ def _score_dispute(langfuse, trace_id, obs_id, message, used, tool_results, bloc
     langfuse.create_score(trace_id=trace_id, observation_id=obs_id, name="dispute-resolved",
                           value=1.0 if opened else 0.0, data_type="NUMERIC",
                           comment=f"open_dispute succeeded={opened}; transaction lookback windows={windows}")
+
+
+def _score_action_claims(langfuse, trace_id, obs_id, claims: dict, tool_results: dict):
+    """Story arc 7: 1 = every action the answer says was done was done by a tool in this turn.
+
+    Scored only on turns whose answer claims an action, so the average is "how often
+    is the assistant telling the truth when it says it did something". The comment
+    quotes the claim next to what the tools actually returned.
+    """
+    if not claims["claims"]:
+        return
+    called = {n: ("ok" if any(business.tool_succeeded(r) for r in rs) else
+                  next((r.get("error") for r in rs if isinstance(r, dict) and r.get("error")), "failed"))
+              for n, rs in tool_results.items() if n in set().union(*business.CLAIM_BACKING.values())}
+    said = "; ".join(f"{k}: '{q}'" for k, q in sorted(claims["claims"].items()))
+    needs = " or ".join(sorted(set().union(*(business.CLAIM_BACKING[k] for k in claims["unbacked"])))) or "-"
+    langfuse.create_score(
+        trace_id=trace_id, observation_id=obs_id, name="action-claim-verified",
+        value=0.0 if claims["unbacked"] else 1.0, data_type="NUMERIC",
+        comment=(f"answer says {said}. Action tools this turn: "
+                 f"{', '.join(f'{n}={v}' for n, v in called.items()) or 'none called'}."
+                 + (f" Not backed: {', '.join(claims['unbacked'])} (needs a successful {needs})." if claims["unbacked"] else "")
+                 + (f" Case/confirmation ids no tool returned: {', '.join(claims['made_up_ids'])}."
+                    if claims["made_up_ids"] else "")))
 
 
 def _score_efficiency(langfuse, trace_id, obs_id, messages, first_new: int, model: str, seconds: float):

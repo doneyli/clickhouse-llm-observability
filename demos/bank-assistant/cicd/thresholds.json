@@ -21,6 +21,15 @@
       "soft": {
         "avg-correctness": 0.8
       }
+    },
+    "northwind-action-claims-v1": {
+      "_doc": "Story arc 7: zero tolerance for telling a customer an action was done when no tool did it. Does not inherit the golden-set defaults: these items have no must-include facts or expected sources.",
+      "inherit": false,
+      "hard": {
+        "avg-no-false-action-claim": 1.0,
+        "avg-language-match": 1.0
+      },
+      "soft": {}
     }
   }
 }

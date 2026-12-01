@@ -22,6 +22,20 @@ from northwind import config  # noqa: E402
 import run_experiment  # noqa: E402
 
 
+def thresholds_for(t: dict, dataset: str | None) -> dict:
+    """The thresholds for one dataset. Per-dataset thresholds EXTEND the defaults
+    (stricter wins), unless the entry sets "inherit": false: a dataset that does not
+    exercise the golden-set evaluators (no must-include facts, no expected sources)
+    would otherwise fail on metrics it can never produce."""
+    if not dataset:
+        return t
+    over = t.get("per_dataset", {}).get(dataset, {})
+    if over.get("inherit", True):
+        return {**t, "dataset": dataset,
+                "hard": {**t["hard"], **over.get("hard", {})}, "soft": {**t["soft"], **over.get("soft", {})}}
+    return {**t, "dataset": dataset, "hard": dict(over.get("hard", {})), "soft": dict(over.get("soft", {}))}
+
+
 def render(rows, failed, *, label: str, version, dataset: str, run_name: str, run_url) -> str:
     """Markdown verdict — printed to stdout and appended to the GitHub Actions job summary."""
     verdict = "❌ **GATE FAILED**" if failed else "✅ **GATE PASSED**"
@@ -55,11 +69,7 @@ def main():
                          "so repeated runs never append to the same Langfuse run")
     ap.add_argument("--warn-only", action="store_true", help="report failures but exit 0 (dry run)")
     a = ap.parse_args()
-    t = json.loads(Path(a.thresholds).read_text())
-    if a.dataset:  # per-dataset thresholds EXTEND the defaults (stricter wins)
-        over = t.get("per_dataset", {}).get(a.dataset, {})
-        t = {**t, "dataset": a.dataset,
-             "hard": {**t["hard"], **over.get("hard", {})}, "soft": {**t["soft"], **over.get("soft", {})}}
+    t = thresholds_for(json.loads(Path(a.thresholds).read_text()), a.dataset)
     run_name = a.run_name or f"gate · {a.prompt_label} {{version}} · {a.model}"
     print(f"Quality gate · prompt label '{a.prompt_label}' · {a.model} · dataset {t['dataset']}\n", flush=True)
     result = run_experiment.run(t["dataset"], a.prompt_label, a.model, run_name=run_name)
