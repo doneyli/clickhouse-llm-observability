@@ -183,6 +183,18 @@
       "act.gate_es.title": "Gate de CI sobre el dataset en español (prompt de development)",
       "act.gate_es.blurb": "La misma verificación del pull request, evaluada con el dataset golden en español.",
       "act.gate_es.show": "Una regresión en cualquiera de los dos idiomas bloquea el prompt antes de publicarse.",
+      "group.13.title": "Arco 7: el asistente dice que le reembolsó",
+      "group.13.blurb": "Solicitudes de reembolso, disputa y bloqueo de tarjeta con la reescritura de CX (cx-rewrite) y con la corrección (cx-honest). Ver docs/arcs/action-claims.md.",
+      "group.13.show": "Trazas: sin llamada a open_dispute; scores action-claim-verified y failure-mode = false-action-claim.",
+      "act.claims_traffic.title": "Repetir solicitudes de reembolso con la reescritura de CX",
+      "act.claims_traffic.blurb": "12 solicitudes de reembolso, disputa y tarjeta (EN + ES) atendidas por el prompt cx-rewrite.",
+      "act.claims_traffic.show": "Espere líneas FALSE CLAIM: la respuesta dice que está hecho y no se llamó a ninguna herramienta de acción.",
+      "act.claims_gate.title": "Gate de la reescritura de CX sobre las afirmaciones de acción",
+      "act.claims_gate.blurb": "La verificación del pull request, con el dataset creado a partir de esas solicitudes de producción.",
+      "act.claims_gate.show": "Espere FAIL en no-false-action-claim. Los datasets golden aprueban este prompt.",
+      "act.claims_gate_fix.title": "Gate de la corrección sobre las afirmaciones de acción",
+      "act.claims_gate_fix.blurb": "La misma verificación con cx-honest: mismo tono, la regla de evidencia en lugar de la regla de traspaso.",
+      "act.claims_gate_fix.show": "Espere PASS: cada acción que informa lleva el número de caso de la herramienta.",
     },
   };
   const LANGS = ["en", "es"];

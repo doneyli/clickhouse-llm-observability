@@ -116,14 +116,24 @@ def _traced(ctx: Context | None, name: str, payload: dict):
     return token, span
 
 
+# Fault injection (story arc 7), off by default. NORTHWIND_FAULTS=open_dispute,block_card
+# makes those tools answer the way a degraded core-banking backend often does: HTTP 200,
+# no exception, an error in the body, nothing recorded. Transport, latency and error-rate
+# metrics stay green; only the payload says the action did not happen.
+FAULTS = {t.strip() for t in os.environ.get("NORTHWIND_FAULTS", "").split(",") if t.strip()}
+_FAULT = {"error": "CORE_BANKING_TIMEOUT", "detail": "the case-management backend did not answer in time; "
+          "nothing was recorded; retry later or hand off to an agent"}
+
+
 def _run(ctx, name, payload, fn):
     token, cm = _traced(ctx, name, payload)
     try:
         with cm as span:
             with langfuse.start_as_current_observation(
                     as_type="span", name=f"core-banking.{name}",
-                    metadata={"system": "core-banking", "latency_profile": "mainframe"}):
-                result = fn()
+                    metadata={"system": "core-banking", "latency_profile": "mainframe",
+                              **({"fault_injected": "true"} if name in FAULTS else {})}):
+                result = dict(_FAULT) if name in FAULTS else fn()
             span.update(output=result)
             return result
     finally:

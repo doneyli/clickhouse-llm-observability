@@ -756,10 +756,12 @@ Prompts → v4 → **Experiments** → run against `northwind-golden-qa-v1` with
 
 ---
 
-## Story arc · six business issues, found in production and fixed (15–20 min) · GATE-05, EVA-07, EXP-02, EXP-06
+## Story arc · seven business issues, found in production and fixed (15–20 min) · GATE-05, EVA-07, EXP-02, EXP-06
 
 Pick 3–4 for the room (suggested: Issue 1 mis-selling, Issue 2 Spanish, Issue 5
-disputes, Issue 6 cost); the rest are backup if questions go there.
+disputes, Issue 6 cost); the rest are backup if questions go there. Issue 7
+(the assistant says it refunded you) is the one to pick when the room wants the
+whole loop on one defect, from the customer's chat to the CI gate.
 
 Open **Dashboards → *Northwind — Business value & failure modes***. Every
 widget is a score on the assistant's turns; the bottom row splits each one by
@@ -896,6 +898,38 @@ For each issue: **Symptom → Pinpoint → Root cause → Fix → Verify → Res
   caught before it scaled.
 - **Candour.** Small n (27 turns per release); latency differences are noise —
   don't claim a latency regression.
+
+### Issue 7: The assistant says it refunded you, and it didn't (trust, complaints)
+Run this one as the whole loop, from the customer's chat to the gate. Full
+write-up with every number, link and the reproduce commands:
+`docs/arcs/action-claims.md`.
+- **Symptom.** Portal, Ana Torres, prompt label **cx-rewrite (arc 7)**: *"I was
+  charged twice for STREAMFLIX … Please refund the duplicate."* The answer: the
+  duplicate is *"flagged for a refund — our Customer Care team will action it from
+  this conversation"*, credit in 10 business days. Errors 0, latency and cost a
+  little *lower* than production. On 12 such requests, **10** answers claimed an
+  action that never happened.
+- **Pinpoint.** The trace has `list_accounts` and `get_recent_transactions`, and
+  **no `open_dispute`**. Scores on the observation: `action-claim-verified` 0 (the
+  comment quotes the claim and "none called"), `failure-mode` =
+  `false-action-claim`, `faithfulness` 0, P4 promises judge fail.
+- **Root cause.** Prompt **v13**, a CX rewrite that passed the golden gate,
+  carries rule 3 from the old chat-to-ticket flow: *"do not call open_dispute or
+  block_card yourself — the Customer Care team actions every request from this
+  conversation."* Nothing reads this conversation.
+- **Fix.** v14 `cx-honest`: same tone; rule 3 replaced by *"only say an action is
+  done when a banking tool confirmed it … quote that number."* Plus a new gate:
+  dataset `northwind-action-claims-v1` (12 requests from production), hard
+  threshold `avg-no-false-action-claim` = 1.0.
+- **Verify.** Gate on action claims: v13 **0.33, exit 1**; v14 **1.00**, and v14
+  passes both golden sets. Live, same 12 requests: false claims **10 → 0**,
+  containment **0.00 → 0.67**, value USD 0 → USD 46.80.
+- **Land.** The customer saw no error and no system metric moved. Langfuse holds
+  what the assistant said next to what the tools did, on the same observation, so
+  one free check found it and one dataset keeps it fixed.
+- **Candour.** The model stayed honest until the prompt told it someone else
+  would act (a tone-only rewrite made 0 false claims). The code check missed one
+  Spanish phrasing that the faithfulness judge caught: run both.
 
 ### Ship it
 CI gate on v5: English and Spanish golden sets both **pass** (exit 0). Second

@@ -92,7 +92,12 @@ GROUPS = {
     "8": {"title": "Promote / roll back prompt",
           "blurb": "Move the protected production label — instantly, without a redeploy.",
           "show": "Prompts → versions & labels; the production version above updates."},
+    "13": {"title": "Arc 7: the assistant says it refunded you",
+           "blurb": "Refund, dispute and card requests on the CX rewrite (cx-rewrite) and on the fix (cx-honest). "
+                    "See docs/arcs/action-claims.md.",
+           "show": "Traces: no open_dispute call; scores action-claim-verified and failure-mode = false-action-claim."},
 }
+_CLAIMS_DATASET = "northwind-action-claims-v1"
 _ES_DATASET = "northwind-golden-qa-es-v1"
 _ES_DATASET_DEFINED = ("**/*.py", r"golden-qa-es")  # the Spanish dataset exists in code
 
@@ -150,6 +155,18 @@ _act("gate_es", "11", "CI gate on Spanish dataset (development prompt)", "script
      "The same pull-request check, scored on the Spanish golden dataset.",
      "A regression in either language blocks the prompt before it ships.",
      lang="es", requires=[("scripts/prompt_gate.py", r"--dataset"), _ES_DATASET_DEFINED])
+_act("claims_traffic", "13", "Replay refund requests on the CX rewrite", "scripts/generate_traffic.py",
+     ["--scenario", "claims", "--prompt-label", "cx-rewrite"],
+     "12 refund, dispute and card requests (EN + ES) served by the cx-rewrite prompt.",
+     "Expect FALSE CLAIM lines: the answer says it's done, no action tool was called.", button="Replay")
+_act("claims_gate", "13", "Gate the CX rewrite on action claims", "scripts/prompt_gate.py",
+     ["--prompt-label", "cx-rewrite", "--dataset", _CLAIMS_DATASET],
+     "The pull-request check, on the dataset built from those production requests.",
+     "Expect FAIL on no-false-action-claim. The golden sets pass this prompt.", button="Gate cx-rewrite")
+_act("claims_gate_fix", "13", "Gate the fix on action claims", "scripts/prompt_gate.py",
+     ["--prompt-label", "cx-honest", "--dataset", _CLAIMS_DATASET],
+     "The same check on cx-honest: same tone, evidence rule instead of the hand-off rule.",
+     "Expect PASS: every action it reports carries the tool's case number.", button="Gate cx-honest")
 
 
 def _requirement_met(pattern: str, regex: str) -> bool:
@@ -524,7 +541,8 @@ async def chat(body: ChatIn):
     if body.customer_id not in _CUSTOMER_IDS:
         raise HTTPException(400, "unknown customer")
     channel = body.channel if body.channel in CHANNELS else "web"
-    label = body.prompt_label if body.prompt_label in ("production", "staging", "development") else None
+    label = (body.prompt_label if body.prompt_label in ("production", "staging", "development", "cx-rewrite", "cx-honest")
+             else None)
     ui_lang = body.lang if body.lang in LANGS else "en"
     session_id = body.session_id or f"nw-{uuid.uuid4()}"
     sess = _session(session_id, body.customer_id)

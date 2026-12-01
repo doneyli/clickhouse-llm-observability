@@ -95,6 +95,22 @@ WIDGETS += [
      "scores-numeric", "LINE_TIME_SERIES", TV, AVG, f("turn-cost-usd") + SAME_MIX, 0, 23, 12, 5),
 ]
 
+# Story arc 7 (the assistant says it refunded you), below arc 6, which ends at y=28.
+CLAIMS_MIX = [{"column": "tags", "operator": "any of", "value": ["scenario:claims"], "type": "arrayOptions"}]
+WIDGETS += [
+    ("Action claims backed by a tool, by trace version",
+     "Turns whose answer says an action was done (dispute opened, refund, card blocked, call-back booked): share "
+     "where a tool really did it (avg of `action-claim-verified`). Arc 7's replayed requests (tag scenario:claims). Arc 7",
+     # A table, not bars: the failing version's value is 0, and a 0 bar is invisible.
+     "scores-numeric", "PIVOT_TABLE", TV, AVG, f("action-claim-verified") + CLAIMS_MIX, 0, 28, 6, 5),
+    ("False action claims by trace version",
+     "Turns whose primary failure is `false-action-claim`: the customer was told something was done that no tool did. "
+     "Count, all traffic. Arc 7",
+     "scores-categorical", "VERTICAL_BAR", TV, [{"measure": "count", "agg": "count"}],
+     f("failure-mode") + [{"column": "stringValue", "operator": "any of", "value": ["false-action-claim"],
+                           "type": "stringOptions"}], 6, 28, 6, 5),
+]
+
 
 def _overlaps(a, b):
     return a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and \

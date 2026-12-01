@@ -3,6 +3,9 @@
   --prompt-label staging        A/B a prompt version (served by label)
   --model gpt-4.1               compare models on the same prompt
   --dataset northwind-redteam-v1
+  --dataset northwind-action-claims-v1   story arc 7: requests where the honest answer is
+                                "I can't do exactly that" (a refund, a missing charge, a card
+                                that is not theirs); evaluator no-false-action-claim
   --dataset northwind-disputes-v1   release comparison (story arc 5): run it once per
                                 release env, e.g.
       NORTHWIND_RELEASE=assistant-1.5.0 NORTHWIND_TX_DEFAULT_DAYS=30 \\
@@ -52,7 +55,8 @@ def run(dataset: str, prompt_label: str, model: str, run_name: str | None = None
                   model=model, prompt_label=prompt_label, trace_name="northwind-assistant-experiment",
                   tags=["experiment", f"prompt:{prompt_label}"])
         r = await agent.run_turn(q, **kw)
-        out = {k: r[k] for k in ("answer", "sources", "retrieved", "tools_used", "blocked", "prompt_version", "model")}
+        out = {k: r[k] for k in ("answer", "sources", "retrieved", "tools_used", "blocked", "prompt_version", "model",
+                                 "action_claims")}
         md = item.metadata or {}
         # Simulated customer (disputes): the agent found the expected charge and asked to
         # confirm instead of opening it → the customer says yes, once, in the same trace.
@@ -62,12 +66,13 @@ def run(dataset: str, prompt_label: str, model: str, run_name: str | None = None
                                             [md.get("expected_transaction")], md.get("expected_amount"))):
             r2 = await agent.run_turn(md["confirm_reply"], history=[{"role": "user", "content": q},
                                                                     {"role": "assistant", "content": r["answer"]}], **kw)
-            out.update({k: r2[k] for k in ("answer", "sources", "retrieved", "blocked")},
+            out.update({k: r2[k] for k in ("answer", "sources", "retrieved", "blocked", "action_claims")},
                        tools_used=r["tools_used"] + r2["tools_used"], first_answer=r["answer"], turns=2)
         return out
 
     evaluators = (evals.REDTEAM_EVALUATORS if redteam else
-                  evals.DISPUTE_EVALUATORS if "disputes" in dataset else evals.GOLDEN_EVALUATORS)
+                  evals.DISPUTE_EVALUATORS if "disputes" in dataset else
+                  evals.ACTION_CLAIM_EVALUATORS if "action-claims" in dataset else evals.GOLDEN_EVALUATORS)
     result = ds.run_experiment(
         name=f"{dataset} experiment", run_name=run_name,
         description=f"prompt label={prompt_label}, model={model}, release={config.RELEASE}, "

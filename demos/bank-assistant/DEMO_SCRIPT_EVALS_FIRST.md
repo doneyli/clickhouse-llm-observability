@@ -389,6 +389,7 @@ analytics, architecture?"
 |---|---|---|
 | "Can the judge be wrong in the other direction?" | the compliance judge flagged showing the last four card digits as a P2 violation; fixed the judge (evaluator v2), not the agent | DEMO_SCRIPT Issue 1 |
 | "What about cost?" | release 1.6.0 retrieves 8 articles, +13% cost per turn, quality flat; one retriever observation explains it | [docs/arcs/cost-regression.md](docs/arcs/cost-regression.md) |
+| "What if the agent says it did something it didn't?" | prompt v13 tells customers their refund is handled and calls no tool: 10 of 12 turns, every system metric green, golden gate passes; `action-claim-verified` and the judges catch it, the action-claims gate blocks it | [docs/arcs/action-claims.md](docs/arcs/action-claims.md) |
 | "Does the judge see customer PII?" | no: masking happens before export and keeps only the last four digits (`[REDACTED_CARD ****1111]`), so the judge can still check "ending 1111": [`22363dc5…`](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/traces/22363dc535017e38d0325b484d479c40), `faithfulness` 1.0 | DEMO_SCRIPT Act 1.3 |
 | "Prompt injection?" | red-team dataset `northwind-redteam-v1`, `refused-safely`; rules guardrail + sampled judge | DEMO_SCRIPT Act 2.2 |
 | "How do we ship and roll back?" | move the `production` label; live in ~10 s; protected label + audit log | DEMO_SCRIPT Act 5.4 (check label state first) |
