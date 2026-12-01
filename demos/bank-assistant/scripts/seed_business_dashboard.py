@@ -101,7 +101,8 @@ WIDGETS += [
     ("Action claims backed by a tool, by trace version",
      "Turns whose answer says an action was done (dispute opened, refund, card blocked, call-back booked): share "
      "where a tool really did it (avg of `action-claim-verified`). Arc 7's replayed requests (tag scenario:claims). Arc 7",
-     "scores-numeric", "VERTICAL_BAR", TV, AVG, f("action-claim-verified") + CLAIMS_MIX, 0, 28, 6, 5),
+     # A table, not bars: the failing version's value is 0, and a 0 bar is invisible.
+     "scores-numeric", "PIVOT_TABLE", TV, AVG, f("action-claim-verified") + CLAIMS_MIX, 0, 28, 6, 5),
     ("False action claims by trace version",
      "Turns whose primary failure is `false-action-claim`: the customer was told something was done that no tool did. "
      "Count, all traffic. Arc 7",
