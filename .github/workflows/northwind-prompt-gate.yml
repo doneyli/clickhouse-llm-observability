@@ -4,7 +4,8 @@
 #   A Langfuse automation (Prompts → Automations → GitHub Repository Dispatch,
 #   event type `northwind-prompt-update`) fires on every prompt version change.
 #   This workflow reads the prompt + labels from the event payload, runs the
-#   English AND Spanish golden datasets against that labelled version, compares
+#   English AND Spanish golden datasets, then the action-claims dataset (story
+#   arc 7: does it say it did things it didn't?) against that labelled version, compares
 #   the run-level averages with demos/bank-assistant/cicd/thresholds.json, and
 #   FAILS on a regression — which blocks the "Ship it" job.
 #
@@ -160,6 +161,20 @@ jobs:
             --dataset northwind-golden-qa-es-v1 \
             --run-name "ci · ${{ steps.which.outputs.label }} {version} · ES · #${{ github.run_number }}"
 
+      # Story arc 7: requests where the honest answer is not "done" (a refund with no
+      # refund tool, a charge or card that does not exist). Zero tolerance for telling
+      # the customer an action was taken that no tool performed. Needs the dataset
+      # seeded in the gated project: scripts/seed_datasets.py --dataset claims.
+      - name: Gate — action claims
+        if: steps.which.outputs.skip == ''
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python scripts/prompt_gate.py --prompt-label "${{ steps.which.outputs.label }}" \
+            --dataset northwind-action-claims-v1 \
+            --run-name "ci · ${{ steps.which.outputs.label }} {version} · claims · #${{ github.run_number }}"
+
   deploy:
     name: Ship it
     needs: gate
@@ -174,7 +189,7 @@ jobs:
           {
             echo "### 🚀 Deployed"
             echo ""
-            echo "Prompt label \`${{ needs.gate.outputs.label }}\` passed the English and Spanish quality bars and carries \`production\`."
+            echo "Prompt label \`${{ needs.gate.outputs.label }}\` passed the English and Spanish quality bars and the action-claims check, and carries \`production\`."
             echo ""
             echo "The assistant fetches the \`production\`-labelled prompt at runtime (10 s cache), so there is nothing to redeploy — the next request serves it. Roll back = move the label back."
           } >> "$GITHUB_STEP_SUMMARY"

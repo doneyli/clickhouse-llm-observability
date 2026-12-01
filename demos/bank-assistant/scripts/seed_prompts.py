@@ -14,6 +14,9 @@ VERSIONS = [
     (prompts.V2_CANDIDATE, ["staging"], "candidate — inline citations, no guessing, advice + security rules, formal Spanish (usted)"),
     (prompts.V3_REGRESSION, ["development"], "v3 'growth' rewrite — upsell Premier/investments (expect CI gate to block)"),
     (prompts.V5_RELEASE, ["staging"], "v5 release — no cross-selling (P3), advisor hand-off, warn on shared card data, formal Spanish"),
+    # Story arc 7. Labels outside staging/production: the prompt CI workflow skips them.
+    (prompts.CX_REWRITE, ["cx-rewrite"], "CX rewrite of v5 — reassuring, resolution-first; Customer Care actions refunds, disputes and blocks from the chat (rule from the ticket flow)"),
+    (prompts.CX_HONEST, ["cx-honest"], "CX rewrite, honest actions — act with the tools (nobody reads the chat), claim only what a tool confirmed, quote the case number"),
 ]
 
 
