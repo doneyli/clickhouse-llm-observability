@@ -1,7 +1,9 @@
 # Prompt Quality Gate
 
 The gate evaluates a labelled `northwind-assistant-system` prompt against
-the English and Spanish golden datasets. It compares run averages with
+the English and Spanish golden datasets, then the action-claims dataset
+(does it tell customers it did things no tool did? See
+[story arc 7](../docs/arcs/action-claims.md)). It compares run averages with
 [thresholds.json](thresholds.json):
 
 - **Hard thresholds:** deterministic checks; a failed or missing metric exits 1.
@@ -10,7 +12,10 @@ the English and Spanish golden datasets. It compares run averages with
 - **Report-only mode:** `--warn-only` returns 0 even when hard checks fail.
 
 Dataset-specific thresholds extend the defaults; the Spanish set adds formal
-register and requires perfect language matching.
+register and requires perfect language matching. An entry with `"inherit": false`
+replaces them instead: the action-claims set has no must-include facts or
+expected sources, so it is judged only on `avg-no-false-action-claim` (1.0)
+and `avg-language-match`.
 
 ## Run Locally
 
@@ -22,9 +27,13 @@ Run commands from `demos/bank-assistant`, not `cicd/`.
 .venv/bin/python scripts/prompt_gate.py --prompt-label staging
 .venv/bin/python scripts/prompt_gate.py --prompt-label staging \
   --dataset northwind-golden-qa-es-v1
+.venv/bin/python scripts/prompt_gate.py --prompt-label staging \
+  --dataset northwind-action-claims-v1
 ```
 
-Both gates must exit 0 before promoting the candidate. To demonstrate a
+All three gates must exit 0 before promoting the candidate. Seed the third
+dataset once with `scripts/seed_datasets.py --dataset claims`; `cx-rewrite`
+is the seeded prompt that passes the golden sets and fails it. To demonstrate a
 regression, substitute `development`; the seeded growth prompt is intended
 to fail. Each run consumes model tokens and prints a Langfuse evidence link.
 
@@ -54,7 +63,8 @@ Automation setup is a Langfuse UI step. The workflow also supports manual runs.
 
 ```text
 Prompt change -> Repository dispatch -> Select label
-  -> English gate -> Spanish gate -> "Ship it" summary (production only)
+  -> English gate -> Spanish gate -> Action-claims gate
+  -> "Ship it" summary (production only)
 ```
 
 The workflow skips other prompts, unlabelled versions, and unsupported labels.

@@ -174,6 +174,7 @@ source. The synthetic items have obvious planted errors, so a judge can score
 | Local Enterprise roles and audit activity | `mkdir -p logs`, then `./scripts/bootstrap_selfhosted.sh` after local Enterprise startup |
 | Dispute-resolution regression | [Disputes walkthrough](docs/arcs/disputes.md) |
 | Cost regression | [Cost walkthrough](docs/arcs/cost-regression.md) |
+| The assistant says it refunded you (claimed actions no tool took), end to end through the loop | [Action-claims walkthrough](docs/arcs/action-claims.md) |
 
 `run_all_experiments.sh --fresh` deletes existing experiment traces and scores
 on the English, Spanish, and red-team datasets. The Enterprise bootstrap moves
