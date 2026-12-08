@@ -44,6 +44,7 @@ client rather than per application. Belt and braces; this is the braces.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from typing import Optional
@@ -134,7 +135,19 @@ _REPLACERS = {"card": _redact_card}
 # `langfuse.observation.metadata.<key>` is how the SDK keys metadata, so this
 # shows up in the trace's Metadata panel — the proof that the mask ran, which is
 # otherwise invisible on a payload that happened to contain no PII.
+#
+# SDK v5 JSON-encodes every metadata attribute value, strings included (the
+# string `email` is stored as '"email"'), and the server decodes it only for
+# spans from v5. The marker is written through `_metadata_value()` so it keeps
+# that shape; a raw string would not decode. Scrubbing an already-encoded value
+# is safe: the replacement tokens contain no quote or backslash, so a JSON string
+# stays a valid JSON string.
 MARKER_ATTRIBUTE = "langfuse.observation.metadata.pii_redacted"
+
+
+def _metadata_value(value: str) -> str:
+    """Encode a metadata attribute value the way SDK v5 writes it."""
+    return json.dumps(value, ensure_ascii=False)
 
 # Attributes to drop wholesale if scrubbing a span ever fails. These carry the
 # payloads; losing them costs a trace's detail, whereas passing them through
@@ -211,13 +224,13 @@ def mask_otel_spans(*, params) -> Optional[object]:
                         replacements[key] = masked_items
 
             if replacements:
-                replacements[MARKER_ATTRIBUTE] = ",".join(sorted(hits))
+                replacements[MARKER_ATTRIBUTE] = _metadata_value(",".join(sorted(hits)))
                 patches[identifier] = OtelSpanPatch(set_attributes=replacements)
 
         except Exception as exc:  # noqa: BLE001 — must not break the batch
             patches[identifier] = OtelSpanPatch(
                 delete_attributes=_PAYLOAD_ATTRIBUTES,
-                set_attributes={MARKER_ATTRIBUTE: f"error: {type(exc).__name__}"},
+                set_attributes={MARKER_ATTRIBUTE: _metadata_value(f"error: {type(exc).__name__}")},
             )
 
     return MaskOtelSpansResult(span_patches=patches) if patches else None

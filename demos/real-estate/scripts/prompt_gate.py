@@ -22,7 +22,7 @@ Try the failing case (this is the demo beat — the gate catching a bad prompt):
 
 Note on the official action: Langfuse ships `langfuse/experiment-action`, which
 wraps this pattern with `RunnerContext` + `RegressionError`. It requires the
-**v4** Python SDK, which this demo now uses (`langfuse>=4.10,<5.0`) — so adopting
+**v4** Python SDK or later; this demo now uses v5 (`langfuse>=5.3,<6.0`) — so adopting
 the official action is unblocked, and both symbols are importable from `langfuse`.
 This hand-rolled gate is kept on purpose: the threshold comparison and the
 non-zero exit are the part of the Deploy node worth SHOWING in a demo, and a
