@@ -139,7 +139,7 @@ receiver code: <https://langfuse.com/docs/prompt-management/features/github-inte
 Langfuse ships [`langfuse/experiment-action`](https://github.com/langfuse/experiment-action),
 which wraps this pattern — you export an `experiment(context)` function and raise
 `RegressionError` instead of hand-rolling threshold checks. It requires the **v4**
-Python SDK — which this demo now uses (`langfuse>=4.10,<5.0`), so the action is
+Python SDK or later — this demo now uses v5 (`langfuse>=5.3,<6.0`), so the action is
 unblocked and both `RunnerContext` and `RegressionError` are importable from
 `langfuse`. `prompt_gate.py` is still the gate on purpose: the threshold comparison
 and the non-zero exit that blocks the deploy are the parts worth *showing* in a

@@ -1,19 +1,13 @@
 # Real Estate Property Concierge demo
-# Floor is >=4.13.1, the STRICTEST of three independent requirements:
-#   >=4.7    — Langfuse Cloud grants real-time ingestion off `x-langfuse-sdk-version`,
-#              and only Python >= 4.7.0 qualifies.
-#   >=4.10   — multi-modal dataset items / experiments (LangfuseMediaReference
-#              hydration), which this demo's eval path uses.
-#   >=4.9.0  — `mask_otel_spans`, the export-stage masking hook agent/masking.py
-#              uses for PII redaction. Not load-bearing at this floor (4.13.1 is
-#              higher) but it is why masking cannot be back-ported below 4.9.
-#   >=4.13.1 — the version that adds `client.api.experiments.*`. This demo reads
-#              experiments over REST rather than through those wrappers, so the
-#              floor is not load-bearing for the code — it keeps the installed
-#              SDK in step with the v4 experiment API the demo now depends on,
-#              and with the experiment runner that writes it.
-# Needs Python >=3.10 — the SDK will not install on 3.9, still the macOS system python.
-langfuse>=4.13.1,<5.0
+# Langfuse Python SDK v5, the GA major for Langfuse Cloud and Langfuse v4 servers.
+# v5 needs Python >= 3.11 and Langfuse Cloud or self-hosted >= 4.59.0; on an
+# older self-hosted server, stay on SDK v4 (`langfuse>=4.13.1,<5.0`).
+# What this demo relies on, and since which SDK version:
+#   real-time v4 ingestion (4.7), multi-modal dataset items (4.10),
+#   `mask_otel_spans` (4.9; v5 JSON-encodes metadata attribute values, see
+#   agent/masking.py), the experiments API (4.13.1), and experiments recorded
+#   through OpenTelemetry instead of `POST /dataset-run-items` (5.0).
+langfuse>=5.3,<6.0
 anthropic>=0.40
 python-dotenv>=1.0
 # OpenAI — agent runs on GPT for the Claude-vs-GPT comparison
@@ -28,10 +22,8 @@ uvicorn[standard]>=0.29
 # trajectory to trace (nodes, a tool call, a conditional self-correct branch).
 langgraph>=1.0,<2.0
 langchain-anthropic>=1.0,<2.0
-# `langchain` is the META-package and is NOT optional: `langfuse.langchain`
-# imports `langchain` directly, so installing only langchain-core (which
-# langgraph pulls in) fails at import with ModuleNotFoundError. Found the hard
-# way — do not "tidy" this away as a transitive dependency.
-langchain>=1.0,<2.0
+# `langfuse.langchain.CallbackHandler` needs only `langchain-core` (>=1) since
+# SDK v5; langgraph and langchain-anthropic already pull it in, so the
+# `langchain` meta-package is no longer listed.
 # NOTE: photo fixtures are rendered with the STDLIB (zlib + struct) on purpose —
 # no Pillow. See data/photo_scenes.py for why.

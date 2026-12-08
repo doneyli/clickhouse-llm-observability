@@ -16,8 +16,8 @@ To prevent that we:
      (highest precedence of all — no env var can override it).
   4. verify_project() confirms the keys resolve to the expected project name.
 
-Requires Langfuse Python SDK v4 (`langfuse>=4.10,<5.0` — see requirements.txt for
-why the floor is 4.10 rather than the repo-wide 4.7).
+Requires Langfuse Python SDK v5 (`langfuse>=5.3,<6.0`, Python >= 3.11) — see
+requirements.txt for the version floor and what each feature needs.
 """
 
 import os

@@ -638,9 +638,7 @@ def build_photo_audit_graph(*, photo_data_uri: str, model: str, lf,
         from langgraph.graph import END, START, StateGraph
     except ImportError as e:  # pragma: no cover - dependency guidance
         raise RuntimeError(
-            "the photo audit needs langgraph — `pip install -r requirements.txt` "
-            "(and note `langchain`, the meta-package, is required too: "
-            "langfuse.langchain imports it directly)") from e
+            "the photo audit needs langgraph — `pip install -r requirements.txt`") from e
 
     refs = refs if refs is not None else {}
 
