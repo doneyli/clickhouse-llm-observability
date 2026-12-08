@@ -13,8 +13,17 @@
 #   self-hosted (localhost)          [implemented below]
 #     The stable REST API does not expose `job_configurations`, so — like this
 #     repo's other evaluator seeders — we INSERT into the Langfuse Postgres
-#     directly (also needs a `default_llm_models` row). Trace-level, filtered by
-#     tag `real-estate`. Scores NEW *and* EXISTING matching traces.
+#     directly (also needs a `default_llm_models` row). Observation-level
+#     (`target_object='event'`) on the turn's ROOT span, same shape as the Cloud
+#     rules. Scores NEW traffic only.
+#
+#     The trace-level rules this path used to write (`re-managed-*`) are
+#     DEPRECATED in Langfuse v4. They are never deleted: while one is still
+#     ACTIVE the observation-level successors are written INACTIVE (so the two
+#     never double-score a turn), and the switch is an explicit step:
+#       --cutover   successors ACTIVE, legacy trace rules INACTIVE
+#       --rollback  successors INACTIVE, legacy trace rules ACTIVE
+#     A project with no active legacy rule gets ACTIVE successors directly.
 #
 #   remote / Langfuse Cloud          [delegated to seed_managed_evaluators_cloud.py]
 #     No DB access, so it all happens over HTTP against the STABLE evaluator API
@@ -36,7 +45,7 @@
 # than skipped, because a silently-unmatched rule is exactly how the
 # conversation-level judge stopped scoring for 20 days unnoticed.
 #
-# Usage:  ./scripts/seed_managed_evaluators.sh
+# Usage:  ./scripts/seed_managed_evaluators.sh [--cutover|--rollback]   (self-hosted)
 #         (Cloud flags pass straight through, e.g. --dry-run, --no-reconcile)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -71,6 +80,12 @@ case "${LANGFUSE_HOST:-http://localhost:3001}" in
     fi
     exec "$PY_BIN" scripts/seed_managed_evaluators_cloud.py "$@"
     ;;
+esac
+
+MODE="${1:-}"
+case "$MODE" in
+  ""|--cutover|--rollback) ;;
+  *) echo "Unknown option '${MODE}' (self-hosted accepts --cutover or --rollback)." >&2; exit 2 ;;
 esac
 
 docker ps --format '{{.Names}}' | grep -q "^${PG_CONTAINER}$" \
@@ -111,29 +126,53 @@ echo "INSERT INTO default_llm_models (id, project_id, llm_api_key_id, provider, 
       ON CONFLICT (project_id) DO UPDATE SET llm_api_key_id=EXCLUDED.llm_api_key_id, model=EXCLUDED.model, updated_at=now();" | q > /dev/null
 green "Default evaluation model set (${EVAL_MODEL})"
 
-# 2) Trace-level judges over 'real-estate' traffic. Clean mapping:
-#    query = trace.input (the question), generation = trace.output (the answer).
+# 2) Observation-level judges on the turn's ROOT span.
 #
-# ⚠️ MIGRATION DEBT — `target_object='trace'` is DEPRECATED in Langfuse v4, and these
-# two judges read TRACE-level input/output. The agent no longer writes those
-# explicitly: `set_current_trace_io()` was removed from agent/concierge.py during the
-# v4 migration, because v4 derives a trace's input/output from its ROOT observation
-# (which `root.update()` sets). That derivation is what keeps these judges fed today.
+# This replaces two trace-level rules (`target_object='trace'`, ids
+# `re-managed-helpfulness` / `re-managed-relevance`) that read trace input/output.
+# Trace-target evaluators are deprecated in Langfuse v4; the successor targets
+# the observation that already carries the same values: the root span
+# `handle-concierge-chat-message`, whose input/output agent/concierge.py sets
+# with `root.update()` (v4 derives the trace's input/output from it).
 #
-# Do NOT "fix" a quiet judge by re-adding `set_current_trace_io()`. The supported
-# successor is an observation-level rule, and this server (3.221.1) already accepts
-# them in the DB — `job_configurations.target_object='observation'`, which
-# scripts/../../scripts/seed-llm-judge-evaluators.sh already writes for the main
-# stack. Porting these two to that shape is the real fix; until then they stay on
-# the deprecated target.
+# Do NOT "fix" a quiet judge by re-adding `set_current_trace_io()`. It exists
+# only to feed legacy trace-target rules, and these successors do not need it.
 #
-# There is a hard date on this: trace-level evaluators stop producing results on
-# Langfuse Cloud after 2026-11-16. This path is self-hosted-only so the date does
-# not apply to it directly, but it does apply the moment the stack moves to v4 —
-# and it is the reason the Cloud path in seed_managed_evaluators_cloud.py is
-# observation-level throughout.
-MAP='[{"templateVariable":"query","langfuseObject":"trace","selectedColumnId":"input"},{"templateVariable":"generation","langfuseObject":"trace","selectedColumnId":"output"}]'
-FILTER='[{"type":"arrayOptions","value":["real-estate"],"column":"tags","operator":"any of"}]'
+# Filters, all evaluated on the observation itself:
+#   type = SPAN, name = handle-concierge-chat-message  -> only the root span,
+#                                                        one score per turn
+#   tags any of [real-estate]                          -> live turns only. The
+#     tag comes from `propagate_attributes`, which concierge.py skips inside an
+#     experiment, so experiment items (scored by their own rule) never match.
+# The legacy rule's filter was the tag alone; the type and name filters keep the
+# score count at one per turn instead of one per tagged child observation.
+#
+# Mapping: query = input.query (the question; the root input is
+# {"query": ..., "history": [...]}), generation = output (the answer). Same
+# mapping as the Cloud rules in seed_managed_evaluators_cloud.py.
+OBS_NAME="handle-concierge-chat-message"
+OBS_MAP='[{"templateVariable":"query","langfuseObject":"event","selectedColumnId":"input","jsonSelector":"query"},{"templateVariable":"generation","langfuseObject":"event","selectedColumnId":"output"}]'
+OBS_FILTER='[{"type":"stringOptions","value":["SPAN"],"column":"type","operator":"any of"},{"type":"stringOptions","value":["'"${OBS_NAME}"'"],"column":"name","operator":"any of"},{"type":"arrayOptions","value":["real-estate"],"column":"tags","operator":"any of"}]'
+LEGACY_IDS="'re-managed-helpfulness','re-managed-relevance'"
+
+if [ "$MODE" = "--cutover" ]; then
+  echo "UPDATE job_configurations SET status='INACTIVE', updated_at=now()
+        WHERE project_id='${PID_ESC}' AND id IN (${LEGACY_IDS}) AND target_object='trace';" | q > /dev/null
+  green "Legacy trace-level rules set INACTIVE (kept for rollback)"
+elif [ "$MODE" = "--rollback" ]; then
+  echo "UPDATE job_configurations SET status='ACTIVE', updated_at=now()
+        WHERE project_id='${PID_ESC}' AND id IN (${LEGACY_IDS}) AND target_object='trace';" | q > /dev/null
+  green "Legacy trace-level rules set ACTIVE again"
+fi
+
+ACTIVE_LEGACY=$(echo "SELECT count(*) FROM job_configurations
+                      WHERE project_id='${PID_ESC}' AND id IN (${LEGACY_IDS})
+                        AND target_object='trace' AND status='ACTIVE';" | q)
+if [ "${ACTIVE_LEGACY:-0}" -gt 0 ]; then
+  SUCCESSOR_STATUS="INACTIVE"
+else
+  SUCCESSOR_STATUS="ACTIVE"
+fi
 
 seed_judge(){
   local cfg="$1" template="$2" score="$3"
@@ -141,17 +180,17 @@ seed_judge(){
   tid=$(echo "SELECT id FROM eval_templates WHERE project_id IS NULL AND name='${template}' AND type='LLM_AS_JUDGE' AND coalesce(partner,'')='' ORDER BY version DESC LIMIT 1;" | q)
   if [ -z "$tid" ]; then warn "template '${template}' not found — skipped"; return; fi
   echo "INSERT INTO job_configurations (id, project_id, job_type, eval_template_id, score_name, filter, target_object, variable_mapping, sampling, delay, status, time_scope, created_at, updated_at)
-        VALUES ('${cfg}', '${PROJECT_ID}', 'EVAL', '${tid}', '${score}', '${FILTER}'::jsonb, 'trace', '${MAP}'::jsonb, 1.0, 0, 'ACTIVE', ARRAY['NEW','EXISTING'], now(), now())
-        ON CONFLICT (id) DO UPDATE SET eval_template_id=EXCLUDED.eval_template_id, filter=EXCLUDED.filter, variable_mapping=EXCLUDED.variable_mapping, status='ACTIVE', blocked_at=NULL, block_reason=NULL, block_message=NULL, time_scope=EXCLUDED.time_scope, updated_at=now();" | q > /dev/null
-  green "${score} (managed, trace-level)"
+        VALUES ('${cfg}', '${PROJECT_ID}', 'EVAL', '${tid}', '${score}', '${OBS_FILTER}'::jsonb, 'event', '${OBS_MAP}'::jsonb, 1.0, 0, '${SUCCESSOR_STATUS}', ARRAY['NEW'], now(), now())
+        ON CONFLICT (id) DO UPDATE SET eval_template_id=EXCLUDED.eval_template_id, filter=EXCLUDED.filter, target_object=EXCLUDED.target_object, variable_mapping=EXCLUDED.variable_mapping, status=EXCLUDED.status, blocked_at=NULL, block_reason=NULL, block_message=NULL, time_scope=EXCLUDED.time_scope, updated_at=now();" | q > /dev/null
+  green "${score} (managed, observation-level, ${SUCCESSOR_STATUS})"
 }
 
 # Both score 1 = good, consistent with the code + custom scores. We intentionally
 # do NOT seed the built-in "Hallucination" template here: it scores 1 = BAD
 # (inverted), which is confusing next to everything else — the custom
 # 'groundedness' judge (1 = good) covers that concern in the consistent direction.
-seed_judge "re-managed-helpfulness"   "Helpfulness"   "Helpfulness"
-seed_judge "re-managed-relevance"     "Relevance"     "Relevance"
+seed_judge "re-obs-helpfulness"   "Helpfulness"   "Helpfulness"
+seed_judge "re-obs-relevance"     "Relevance"     "Relevance"
 
 # 3) Clear the worker's "no evaluators" cache so it picks up traffic now.
 if docker ps --format '{{.Names}}' | grep -q "^${REDIS_CONTAINER}$"; then
@@ -162,5 +201,11 @@ if docker ps --format '{{.Names}}' | grep -q "^${REDIS_CONTAINER}$"; then
 fi
 
 echo ""
-green "Managed evaluators active. View: ${LANGFUSE_HOST:-http://localhost:3001}/project/${PROJECT_ID}/evals"
-echo "  They score NEW + EXISTING traces tagged 'real-estate' automatically."
+if [ "$SUCCESSOR_STATUS" = "ACTIVE" ]; then
+  green "Managed evaluators active. View: ${LANGFUSE_HOST:-http://localhost:3001}/project/${PROJECT_ID}/evals"
+  echo "  They score NEW root spans of turns tagged 'real-estate' automatically."
+else
+  warn "Observation-level successors written INACTIVE: ${ACTIVE_LEGACY} legacy trace-level rule(s) still ACTIVE."
+  echo "  Validate on new traffic, then switch:  ./scripts/seed_managed_evaluators.sh --cutover"
+  echo "  View: ${LANGFUSE_HOST:-http://localhost:3001}/project/${PROJECT_ID}/evals"
+fi
