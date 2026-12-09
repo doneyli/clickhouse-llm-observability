@@ -10,8 +10,9 @@
 #
 #   A pull request that changes the assistant's code (or the gate itself) runs
 #   the same datasets: the PR's code with the prompt that serves customers now
-#   (`production`). A regression fails the PR check. Make the check required in
-#   branch protection to block the merge. PR runs never reach "Ship it".
+#   (`production`). A regression fails the PR check. Any other PR gets a skip in
+#   seconds, so the check can be required in branch protection to block the
+#   merge without stalling unrelated PRs. PR runs never reach "Ship it".
 #
 # SETUP (once)
 #   Repo secrets: NORTHWIND_LANGFUSE_BASE_URL, NORTHWIND_LANGFUSE_PUBLIC_KEY,
@@ -34,16 +35,11 @@ on:
         default: staging
         type: choice
         options: [staging, development, production, baseline]
-  # A code change. Only paths that change what the gated runs execute or how
-  # they are judged: each run costs real LLM tokens.
+  # A code change. Every pull request starts the job, but it evaluates (and
+  # spends LLM tokens) only when the PR touches GATED_PATHS below; otherwise it
+  # reports a skip. No `paths:` filter here: GitHub leaves a path-filtered
+  # required check pending forever on the PRs it skips, which blocks them.
   pull_request:
-    paths:
-      - 'demos/bank-assistant/northwind/**'
-      - 'demos/bank-assistant/scripts/prompt_gate.py'
-      - 'demos/bank-assistant/scripts/run_experiment.py'
-      - 'demos/bank-assistant/cicd/thresholds.json'
-      - 'demos/bank-assistant/requirements.txt'
-      - '.github/workflows/northwind-prompt-gate.yml'
 
 # A burst of label moves (one UI action fires two events) would queue several
 # full eval runs — each costs real LLM tokens. Keep only the newest per prompt.
@@ -58,6 +54,9 @@ jobs:
   gate:
     name: Evaluate prompt against the quality bar (EN + ES)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # list a PR's changed files
     outputs:
       label: ${{ steps.which.outputs.label }}
       is_production: ${{ steps.which.outputs.is_production }}
@@ -82,6 +81,11 @@ jobs:
           MANUAL_LABEL: ${{ github.event.inputs.prompt_label }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          # What a PR must touch to be evaluated: what the gated runs execute
+          # (agent, retrieval, tools, evaluators, runner, dependencies) or how
+          # they are judged (gate, thresholds, this workflow).
+          GATED_PATHS: '^(demos/bank-assistant/(northwind/|scripts/prompt_gate\.py$|scripts/run_experiment\.py$|cicd/thresholds\.json$|requirements\.txt$)|\.github/workflows/northwind-prompt-gate\.yml$)'
         run: |
           set -euo pipefail
           GATED_PROMPT="northwind-assistant-system"
@@ -97,6 +101,12 @@ jobs:
             NAME="$GATED_PROMPT"; LABEL="production"; LABELS="production"; VERSION="(serving now)"
             HEADING="Code change · PR #$PR_NUMBER at \`${PR_SHA:0:7}\`"
             RUN_TAG="PR #$PR_NUMBER · "
+            # A rename counts on both sides: moving a file out of the gated paths changes them too.
+            CHANGED=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate \
+                        --jq '.[] | .filename, (.previous_filename // empty)')
+            if ! printf '%s\n' "$CHANGED" | grep -qE "$GATED_PATHS"; then
+              SKIP="this pull request changes nothing the gate exercises (the assistant's code under \`demos/bank-assistant/northwind/\`, the gate, its thresholds, requirements or this workflow)."
+            fi
           else
             NAME=$(jq -r '.client_payload.prompt.name // ""' "$GITHUB_EVENT_PATH")
             VERSION=$(jq -r '.client_payload.prompt.version // "?"' "$GITHUB_EVENT_PATH")

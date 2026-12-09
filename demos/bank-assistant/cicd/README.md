@@ -78,10 +78,11 @@ prompt that serves customers now (`production`), on both golden datasets.
 Pull request -> English gate -> Spanish gate -> PR check (red or green)
 ```
 
-- **What triggers it:** changes under `northwind/` (agent, retrieval, tools,
-  evaluators), `scripts/prompt_gate.py`, `scripts/run_experiment.py`,
-  `cicd/thresholds.json`, `requirements.txt` and the workflow itself. Docs
-  and other scripts do not run it. Each run costs model tokens.
+- **What it evaluates:** a PR that changes anything under `northwind/` (agent,
+  retrieval, tools, evaluators), `scripts/prompt_gate.py`,
+  `scripts/run_experiment.py`, `cicd/thresholds.json`, `requirements.txt` or
+  the workflow itself. Each of those runs costs model tokens. Every other PR
+  gets a skip in a few seconds and spends none.
 - **What it reports:** the job summary names the PR and commit, and the
   Langfuse dataset runs are named `ci · PR #<n> · production v<version> · …`.
   A new push cancels the run on the commit it replaces.
@@ -90,5 +91,8 @@ Pull request -> English gate -> Spanish gate -> PR check (red or green)
 - **Blocking the merge:** a red check fails the PR. To block the merge, make
   *Evaluate prompt against the quality bar (EN + ES)* a required status check in
   branch protection. That is a repository setting; the workflow cannot set it.
+  The workflow has no `paths:` filter on purpose: GitHub leaves a path-filtered
+  required check pending on the PRs it skips, which would block every unrelated
+  PR. The file check happens inside the job instead.
 - **Forks and Dependabot:** those pull requests get no repository secrets. The
   gate fails and says so rather than passing a change it did not evaluate.
