@@ -202,22 +202,28 @@ jobs:
 
       # Non-zero exit on any hard-threshold miss = the gate. Unique run names per
       # CI run, so re-runs never append to an earlier Langfuse dataset run.
+      # --change words the verdict for what is gated: a prompt version, or a PR's code.
       - name: Gate — English golden set
+        id: en
         if: steps.which.outputs.skip == ''
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           python scripts/prompt_gate.py --prompt-label "${{ steps.which.outputs.label }}" \
+            --change "${{ github.event_name == 'pull_request' && 'code' || 'prompt' }}" \
             --run-name "${{ steps.which.outputs.run_prefix }} {version} · EN · #${{ github.run_number }}"
 
+      # Runs even when English failed, so one red run reports both languages. It
+      # is skipped only when English never ran (a skip, or a failed setup step).
       - name: Gate — Spanish golden set
-        if: steps.which.outputs.skip == ''
+        if: ${{ !cancelled() && (steps.en.outcome == 'success' || steps.en.outcome == 'failure') }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           python scripts/prompt_gate.py --prompt-label "${{ steps.which.outputs.label }}" \
+            --change "${{ github.event_name == 'pull_request' && 'code' || 'prompt' }}" \
             --dataset northwind-golden-qa-es-v1 \
             --run-name "${{ steps.which.outputs.run_prefix }} {version} · ES · #${{ github.run_number }}"
 
