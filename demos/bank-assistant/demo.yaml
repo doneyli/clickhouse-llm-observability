@@ -20,6 +20,9 @@ scripts:
   - file: DEMO_SCRIPT_EVALS_FIRST.md
     title: Evals-first 30-minute demo
     length_min: 30
+  - file: DEMO_SCRIPT_RAG_CI.md
+    title: RAG assistant to a failing build (evaluations in GitHub Actions)
+    length_min: 30
 addons:
   - cicd: [cicd/README.md, cicd/thresholds.json, ../../.github/workflows/northwind-prompt-gate.yml]   # existing name kept (D8)
   - capability-matrix
