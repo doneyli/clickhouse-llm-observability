@@ -280,6 +280,10 @@ have to catch it?"
    `scripts/prompt_gate.py` on EN + ES, and exit 1 fails the check. The green run on
    the candidate, [37786230303](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/37786230303),
    passes in both languages.
+4. Code changes go through the same gate. A pull request that touches the
+   assistant's code runs both golden sets on the PR's code with the `production`
+   prompt, and a regression turns the PR check red. Prompt or code, one quality
+   bar. See [Code changes](cicd/README.md#code-changes).
 
 **Land.** The LLM judge gave the regression **0.97** and would have shipped it.
 The deterministic checks blocked it. Gate hard on what you can read, and warn on
