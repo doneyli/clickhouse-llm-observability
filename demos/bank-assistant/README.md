@@ -16,6 +16,7 @@ This demo has its own environment and services; use the setup below.
 | Conduct compliance and single-vs-split judges | [Policy evaluation and comparison](docs/COMPLIANCE_EVALUATION.md) |
 | Present the 2-hour workshop | [Demo script](DEMO_SCRIPT.md), [attendee labs](LABS.md), [presenter kit](PRESENTER_KIT.html) (open locally in a browser) |
 | Present a 30-minute evals-first demo | [Evals-first script](DEMO_SCRIPT_EVALS_FIRST.md), [walkthrough video storyboard](docs/EVALS_FIRST_VIDEO.md) |
+| Show building a RAG assistant, evaluating it, and failing a PR in GitHub Actions (30 min) | [RAG + CI script](DEMO_SCRIPT_RAG_CI.md) |
 | Check coverage and evidence | [Capability matrix](CAPABILITY_MATRIX.md), [requirements tracker](REQUIREMENTS_TRACKER.md) |
 
 ## Prerequisites
