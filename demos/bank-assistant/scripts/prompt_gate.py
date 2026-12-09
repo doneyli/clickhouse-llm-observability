@@ -7,6 +7,8 @@ Runs the golden dataset against the labelled prompt, reads the run-level
 averages and compares them with cicd/thresholds.json. Wire it to a Langfuse
 prompt webhook (on new version / label change) → GitHub repository_dispatch →
 this script; see cicd/README.md and .github/workflows/northwind-prompt-gate.yml.
+On a pull request the same gate runs the PR's code with the `production` prompt
+(`--change code`), so the verdict is about the code, not the prompt version.
 A MISSING metric counts as a failure, never as a pass.
 """
 import argparse
@@ -22,7 +24,17 @@ from northwind import config  # noqa: E402
 import run_experiment  # noqa: E402
 
 
-def render(rows, failed, *, label: str, version, dataset: str, run_name: str, run_url) -> str:
+# What the verdict says, by what is gated: a prompt version or a pull request's code.
+VERDICT = {
+    "prompt": {"fail": "This prompt version must not be promoted to `production`.",
+               "pass": "All hard thresholds met — safe to promote to `production`."},
+    "code": {"fail": "This change must not merge: with the prompt serving now, the PR's code misses the bar.",
+             "pass": "All hard thresholds met — with the prompt serving now, the PR's code meets the bar."},
+}
+
+
+def render(rows, failed, *, label: str, version, dataset: str, run_name: str, run_url,
+           change: str = "prompt") -> str:
     """Markdown verdict — printed to stdout and appended to the GitHub Actions job summary."""
     verdict = "❌ **GATE FAILED**" if failed else "✅ **GATE PASSED**"
     out = [f"## {verdict} — prompt `{label}` (v{version}) · dataset `{dataset}`", "", f"Run `{run_name}`", ""]
@@ -37,10 +49,9 @@ def render(rows, failed, *, label: str, version, dataset: str, run_name: str, ru
     out.append("")
     blocked = [r["name"] for r in rows if r["kind"] == "hard" and r["status"] in ("FAIL", "MISSING")]
     if blocked:
-        out += ["**Blocked on:** " + ", ".join(f"`{n}`" for n in blocked), "",
-                "This prompt version must not be promoted to `production`."]
+        out += ["**Blocked on:** " + ", ".join(f"`{n}`" for n in blocked), "", VERDICT[change]["fail"]]
     else:
-        out.append("All hard thresholds met — safe to promote to `production`.")
+        out.append(VERDICT[change]["pass"])
     return "\n".join(out)
 
 
@@ -54,6 +65,8 @@ def main():
                     help="default 'gate · <label> {version} · <model>'; CI passes a unique name per run "
                          "so repeated runs never append to the same Langfuse run")
     ap.add_argument("--warn-only", action="store_true", help="report failures but exit 0 (dry run)")
+    ap.add_argument("--change", choices=tuple(VERDICT), default="prompt",
+                    help="what is gated: a prompt version (default) or a pull request's code with this prompt")
     a = ap.parse_args()
     t = json.loads(Path(a.thresholds).read_text())
     if a.dataset:  # per-dataset thresholds EXTEND the defaults (stricter wins)
@@ -81,18 +94,20 @@ def main():
     _, resolved = prompts.get_system_prompt(config.get_langfuse(), a.prompt_label)
     report = render(rows, failed, label=a.prompt_label, version=getattr(resolved, "version", "?"),
                     dataset=t["dataset"], run_name=run_name.replace("{version}", f"v{getattr(resolved, 'version', '?')}"),
-                    run_url=url)
+                    run_url=url, change=a.change)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as fh:
             fh.write(report + "\n\n")
     if failed:
-        print(f"\n✗ GATE FAILED — '{a.prompt_label}' must not be promoted to production.")
+        print(f"\n✗ GATE FAILED — this change must not merge (code gated with prompt '{a.prompt_label}')."
+              if a.change == "code" else f"\n✗ GATE FAILED — '{a.prompt_label}' must not be promoted to production.")
         if not a.warn_only:
             sys.exit(1)
         print("(--warn-only: exiting 0 despite failures)")
         return
-    print(f"\n✓ GATE PASSED — '{a.prompt_label}' may be promoted (scripts/prompt_label.py --promote {a.prompt_label}).")
+    print(f"\n✓ GATE PASSED — the PR's code meets the bar with prompt '{a.prompt_label}'." if a.change == "code"
+          else f"\n✓ GATE PASSED — '{a.prompt_label}' may be promoted (scripts/prompt_label.py --promote {a.prompt_label}).")
 
 
 if __name__ == "__main__":
