@@ -412,7 +412,7 @@ analytics, architecture?"
 | Offline evaluators | `northwind/evals.py:44` `must_include`, `:84` `formal_register`, `:93` `no_unsolicited_upsell`, `:133` `dispute_opened`, `:188` `correctness` | plain Python functions; the same ones run in CI |
 | Run-level averages the gate reads | `northwind/evals.py:215` `averages` | one number per metric per run |
 | Experiment runner | `scripts/run_experiment.py:71` `ds.run_experiment(...)` | runs the full agent (RAG + MCP tools) on every item |
-| Gate logic: hard fails, soft warns, exit 1 | `scripts/prompt_gate.py:69`, thresholds in `cicd/thresholds.json` | the "no" is automatic |
+| Gate logic: hard fails, soft warns, exit 1 | `scripts/prompt_gate.py:82`, thresholds in `cicd/thresholds.json` | the "no" is automatic |
 | Calibration set: synthetic + production items | `scripts/judge_calibration_experiment.py:144` `production_items`, `:163` `seed` | production labels, with exactly what the judge saw |
 | Calibration scoring | `scripts/judge_calibration_experiment.py:243` `correct`, `:249` `accuracy` | accuracy per source and category, not one blended number |
 | Judge vs human agreement (kappa, pass ≥ 0.75) | `scripts/judge_calibration.py` | the numbers in Act 2 step 5 |

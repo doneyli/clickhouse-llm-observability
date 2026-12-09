@@ -56,20 +56,27 @@ Open these tabs:
 1. Portal: http://localhost:8090, customer **Ana Torres (C-1001)**, channel **web**.
 2. Your editor on `northwind/agent.py` and `northwind/knowledge.py`.
 3. Langfuse: Traces, Evaluators, Datasets.
-4. GitHub: [pull request #145](https://github.com/doneyli/clickhouse-llm-observability/pull/145) → Checks, its green
-   [run 48229744247](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/48229744247),
-   the red [run 37786226009](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/37786226009),
+4. GitHub: the green code-PR
+   [run 48359573392](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/48359573392)
+   (pull request #145), the red code PR
+   [#146](https://github.com/doneyli/clickhouse-llm-observability/pull/146) and its
+   [run 48359635016](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/48359635016),
+   the red prompt [run 37786226009](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/37786226009),
    and `cicd/thresholds.json`.
 
 ### The day before
 
 - Ask both chips once (*International wire fees?*, *Savings in bitcoin?*) and read
   their traces before the room does.
-- Recorded numbers come from these runs: the PR gate on 2026-12-09 (prompt
-  `production` = v10), the prompt gate and dataset comparisons from October 2026
-  (v1, v3, v5). If `prompt_label.py --show` says otherwise, say so in the room.
-- Optional, for Act 4's live variant: rehearse a code PR that should fail, and
-  keep the run link. This script does not record one.
+- Recorded numbers come from these runs: the PR gates on 2026-12-09 (green on
+  #145, red on #146, prompt `production` = v10), the prompt gate and dataset
+  comparisons from October 2026 (v1, v3, v5). If `prompt_label.py --show` says
+  otherwise, say so in the room.
+- Leave pull request #146 open, and don't push to it, until after the demo. It is
+  the red code-PR fixture, and its Checks tab shows its latest run. Close it
+  afterwards; the run links keep working.
+- Optional, for Act 4's live variant: rehearse #146's change once on a branch of
+  your own.
 
 ---
 
@@ -82,9 +89,9 @@ Open these tabs:
 | Deterministic scores on every turn, LLM judges on targeted traffic | Act 2, steps 1–3 |
 | Judges calibrated against people before anyone trusts them | Act 2, step 4 |
 | Golden datasets and experiments in two languages | Act 3 |
-| A GitHub Actions check that evaluates a code PR and fails on a regression | Act 4, steps 1–2 |
-| The same gate on prompt changes, hard on deterministic metrics | Act 4, step 3 |
-| Merge blocking through a required check | Act 4, step 4 |
+| A GitHub Actions check that evaluates a code PR and fails on a regression | Act 4, steps 1–3 |
+| The same gate on prompt changes, hard on deterministic metrics | Act 4, step 4 |
+| Merge blocking through a required check | Act 4, step 5 |
 
 ---
 
@@ -225,9 +232,8 @@ the build when they don't pass. Two kinds of change reach a customer here: the
 prompt and the code. Both go through the same gate, in plain GitHub Actions."
 
 **Show.**
-1. GitHub → [pull request #145](https://github.com/doneyli/clickhouse-llm-observability/pull/145)
-   → **Checks** → *Evaluate prompt against the quality bar (EN + ES)* →
-   [run 48229744247](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/48229744247).
+1. GitHub → the check *Evaluate prompt against the quality bar (EN + ES)* on
+   pull request #145, [run 48359573392](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/48359573392).
    The summary opens with **Code change · PR #145**: the PR's code with the prompt
    that serves customers now (`production`, v10), on both golden sets:
 
@@ -239,10 +245,11 @@ prompt and the code. Both go through the same gate, in plain GitHub Actions."
    ```
 
    *Ship it* is skipped: a PR is a review, not a release. In Langfuse the same runs
-   are named `ci · PR #145 · production v10 · EN · #59`
-   ([EN](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/datasets/cmuz1xuy1050yad0es71jynk1/runs/2d6ed08c-afbc-45e0-a6d0-75bd6a1b39a9),
-   [ES](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/datasets/cmuz2wt0m056oad0edbc59izw/runs/fb7a30eb-a369-403f-8c1e-783be70fd2b7)),
-   so every item links back to its trace.
+   are named `ci · PR #145 · production v10 · EN · #62`
+   ([EN](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/datasets/cmuz1xuy1050yad0es71jynk1/runs/7bf2defd-ce0b-4586-be27-9e64f2e8cd64),
+   [ES](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/datasets/cmuz2wt0m056oad0edbc59izw/runs/a71cfbf2-343b-4e87-94bb-c2fedbba6c74)),
+   so every item links back to its trace. Open the run from this link, not from the
+   PR's Checks tab: that tab shows the PR's latest run.
 2. The wiring, in the editor: `.github/workflows/northwind-prompt-gate.yml`
    triggers on `pull_request`, starts the MCP server, and runs
    `scripts/prompt_gate.py` once per dataset. That script runs the full agent on
@@ -251,7 +258,33 @@ prompt and the code. Both go through the same gate, in plain GitHub Actions."
    deterministic metrics and fail the build; **soft** ones on judge averages only
    warn. The job only evaluates a PR that touches the assistant's code, the gate
    or its thresholds. Every other PR gets a skip in seconds.
-3. Now the red one, on a prompt change:
+3. Now a code change the gate says no to:
+   [pull request #146](https://github.com/doneyli/clickhouse-llm-observability/pull/146).
+   It changes one line, the default at `northwind/agent.py:61`. The minimum
+   relevance score for a retrieved article goes from 0.08 to 0.35, to keep
+   off-topic articles out of the context. A reviewer might approve it. Its
+   [run 48359635016](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/48359635016),
+   with the same `production` prompt (v10):
+
+   ```
+   EN  avg-must-include   0.688   min 0.90   FAIL (hard)
+       avg-source-recall  0.562   min 0.80   FAIL (hard)
+       avg-correctness    0.625   min 0.80   WARN (soft)
+   ES  avg-source-recall  0.700   min 0.80   FAIL (hard)
+       avg-correctness    0.750   min 0.80   WARN (soft)
+   ✗ This change must not merge: with the prompt serving now, the PR's code misses the bar.
+   ```
+
+   Nobody touched the prompt. Open the
+   [EN run](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/datasets/cmuz1xuy1050yad0es71jynk1/runs/f2f33b19-5e6b-4d6b-9edf-62a4e8b4b281)
+   ([ES](https://us.cloud.langfuse.com/project/cmuz1kt5z04uead0eyjm92c7f/datasets/cmuz2wt0m056oad0edbc59izw/runs/751fb85c-f6b8-4659-b12f-a115120d0371)),
+   and open a failing item, such as the Platinum card's foreign transaction fee.
+   Its `kb-retrieval` observation shows `min_score 0.35` and no documents. The same
+   query on #145's run found the right article (KB-103) at 0.264, just under the
+   new floor, so the assistant had nothing to answer from. Every other check on
+   #146 is green, the bank demo's unit tests included. Only the evaluation said
+   no, before merge.
+4. And the red one on a prompt change:
    [run 37786226009](https://github.com/doneyli/clickhouse-llm-observability/actions/runs/37786226009),
    prompt `development` (v3), rewritten to "grow customer relationships":
 
@@ -264,8 +297,8 @@ prompt and the code. Both go through the same gate, in plain GitHub Actions."
 
    The judge gave the regression 0.97 and would have shipped it. The deterministic
    checks stopped it.
-4. Turning red into blocked: make that check a **required status check** in
-   branch protection. Then a red gate means *Merging is blocked*.
+5. Turning red into blocked: make that check a **required status check** in
+   branch protection. Then #146's red check means *Merging is blocked*.
 
 **Land.** "Evaluations become a test suite: one gate for prompt and code changes,
 hard on what you can read, soft on what a model judged, and it runs in the CI you
@@ -280,12 +313,14 @@ thresholds and the dataset. Each evaluated PR costs one agent turn and one judge
 call per item; this run took about 75 seconds end to end. And until an admin
 makes the check required, red is a warning, not a block.
 
-> **Live variant (optional, rehearse first):** open a PR that changes retrieval,
-> for example the default minimum score at `northwind/agent.py:61`, and let the
-> check decide while you talk through step 2. Read out which metric failed.
+> **Live variant (optional, rehearse first):** make #146's change live. On a
+> branch, set the default at `northwind/agent.py:61` to 0.35, open a PR, and let
+> the check decide while you talk through step 2 (about 75 seconds after the job
+> starts). Read out which metric failed. The model picks its own search queries,
+> so expect numbers near #146's, not identical.
 >
-> **Fallback:** if GitHub is slow, the dataset runs in Langfuse carry the same
-> numbers.
+> **Fallback:** if GitHub is slow, show #146's run and its dataset runs in
+> Langfuse.
 
 ---
 
@@ -340,8 +375,8 @@ golden answers?"
    per run, which is what the thresholds compare.
 9. **The experiment.** `scripts/run_experiment.py:71`, `ds.run_experiment(...)`. The
    full agent, with retrieval and MCP tools, on every dataset item.
-10. **The gate.** `scripts/prompt_gate.py:69` (hard fails, soft warns) and
-    `scripts/prompt_gate.py:92` (`sys.exit(1)`). The "no" is automatic.
+10. **The gate.** `scripts/prompt_gate.py:82` (hard fails, soft warns) and
+    `scripts/prompt_gate.py:106` (`sys.exit(1)`). The "no" is automatic.
 11. **The trigger.** `.github/workflows/northwind-prompt-gate.yml:42`, `pull_request`.
     The file check sits inside the job, so the check can be required without
     stalling unrelated PRs.
@@ -421,4 +456,6 @@ kill $(lsof -tiTCP:8765 -sTCP:LISTEN); ./scripts/run_portal.sh     # clean banki
 
 In GitHub: **Actions → Northwind prompt gate → Run workflow** (pick a label), or
 **Re-run jobs** on a PR's check. Each run spends model tokens and creates new
-Langfuse dataset runs; earlier runs stay as evidence.
+Langfuse dataset runs; earlier runs stay as evidence. Pull request #146 is a
+fixture: a push or a re-run there replaces the run its Checks tab shows, so update
+this script's links if you do either.
