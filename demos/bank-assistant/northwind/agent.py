@@ -58,7 +58,7 @@ GENERATION_NAME = "generate-response"
 #   1.6.0  NORTHWIND_RETRIEVAL_K=8 NORTHWIND_RETRIEVAL_MIN_SCORE=0   ("more context" — a cost regression)
 TX_DEFAULT_DAYS = int(os.environ.get("NORTHWIND_TX_DEFAULT_DAYS", "60"))
 RETRIEVAL_K = int(os.environ.get("NORTHWIND_RETRIEVAL_K", "3"))
-RETRIEVAL_MIN_SCORE = float(os.environ.get("NORTHWIND_RETRIEVAL_MIN_SCORE", "0.08"))
+RETRIEVAL_MIN_SCORE = float(os.environ.get("NORTHWIND_RETRIEVAL_MIN_SCORE", "0.35"))
 
 # List prices (USD per 1M tokens) for the per-turn cost score — an estimate for
 # charting; the trace's own cost (computed by Langfuse) is authoritative.
