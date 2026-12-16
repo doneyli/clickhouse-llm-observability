@@ -24,7 +24,7 @@
 #      exited 0 instead, which is why this was easy to miss.
 #
 #   2. Read span data with `observations`, not `traces`. `GET /api/public/traces`
-#      is removed in Langfuse v4 (Cloud: 2026-11-16) and the CLI refuses it
+#      is removed in Langfuse v4 events_only mode (Cloud: 2026-11-16), and the CLI refuses it
 #      against a v4 snapshot outright. `api observations list` is the portable
 #      form: with --api-version auto (set below) it resolves to
 #      /api/public/v2/observations on a v4 server and /api/public/observations
@@ -32,9 +32,11 @@
 #      Use `--trace-id` to read one trace's observations.
 #
 # --api-version auto asks GET /api/public/health for the server version and
-# picks the matching bundled snapshot. Without it the CLI assumes its newest
-# snapshot and rejects endpoints that are perfectly valid against the v3 server
-# this repo self-hosts (langfuse/langfuse:3.221.1).
+# picks the matching bundled snapshot. This supports the self-hosted 4.76.0
+# deployment and older v3 sources without hard-coding an API snapshot.
+# The live server uses dual write with native OTel dual_write while legacy
+# consumers and evaluators are migrated; the v4 CLI still selects the v4 APIs.
+# See docs/LANGFUSE_SELF_HOSTED_V4_UPGRADE.md for the execution record.
 #
 # Prerequisites:
 #   - the Langfuse CLI on PATH:  npm i -g @langfuse/cli
