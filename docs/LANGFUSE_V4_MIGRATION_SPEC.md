@@ -1,5 +1,15 @@
 # Langfuse v4 Migration Spec
 
+> **Server upgrade executed (2026-11-08):** the live self-hosted stack runs
+> Langfuse **4.76.0** and ClickHouse **26.3.62.3**, using `dual` write mode and
+> native OTel `dual_write` to preserve existing dashboard reads and active legacy
+> trace/dataset evaluators. The demo user's latest UI is enabled; historic backfill
+> is complete and verified. See [the self-hosted server upgrade record](LANGFUSE_SELF_HOSTED_V4_UPGRADE.md)
+> for backfill completion and verification. The completed work below is the earlier
+> **SDK migration**, including historical findings against server 3.221.1.
+> An `events_only` cutover still requires migrating legacy consumers and evaluators
+> and verifying historic backfill; this banner does not claim that cutover is complete.
+
 > **Status:** ✅ **EXECUTED** — Phases 1–4 complete and verified (2026-08-13).
 > **Scope:** migrated this repo's Langfuse Python SDK usage to v4 while the self-hosted
 > stack stays on Langfuse server **3.221.1**. One SDK (`langfuse>=4.7,<5.0`) now serves both
