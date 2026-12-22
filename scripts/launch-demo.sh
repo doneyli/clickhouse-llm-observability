@@ -54,8 +54,8 @@ lookup() {  # $1 = name or alias; sets NAME ALIASES PORT_SPEC CMD MODE ENV_ORDER
   return 1
 }
 
-env_value() {  # $1 = env file, $2 = variable; its value as python-dotenv reads it (last one wins)
-  local v
+env_value() {  # $1 = env file, $2 = variable[, $3 = depth]; its value as python-dotenv reads it (last one wins)
+  local v whole name default sub depth="${3:-0}" ref='\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}'
   [ -f "$1" ] || return 0
   v="$(tr -d '\r' < "$1" | sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=[[:space:]]*//p" | tail -1)"
   case "$v" in
@@ -63,6 +63,15 @@ env_value() {  # $1 = env file, $2 = variable; its value as python-dotenv reads 
     \'*) v="${v#\'}"; v="${v%%\'*}" ;;
     *) v="$(printf '%s' "$v" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')" ;;  # unquoted: drop " # comment"
   esac
+  # ${NAME} and ${NAME:-default}, as python-dotenv expands them: the file's value, then the shell's, then the default
+  while [ "$depth" -lt 10 ] && [[ "$v" =~ $ref ]]; do
+    whole="${BASH_REMATCH[0]}" name="${BASH_REMATCH[1]}" default="${BASH_REMATCH[3]}"
+    sub="$(env_value "$1" "$name" $((depth + 1)))"
+    [ -z "$sub" ] && sub="${!name:-}"
+    [ -z "$sub" ] && sub="$default"
+    v="${v/"$whole"/$sub}"
+    depth=$((depth + 1))
+  done
   printf '%s\n' "$v"
 }
 
@@ -124,10 +133,9 @@ listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
 
 cwd_of() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
 
-foreign() {  # $1 = pid, $2 = the demo folder (physical path); true when the pid runs from elsewhere
-  local cwd
-  cwd="$(cwd_of "$1")"
-  [ -z "$2" ] || { [ "$cwd" != "$2" ] && [[ "$cwd" != "$2"/* ]]; }
+foreign() {  # $1 = pid, $2 = the demo folder (physical path); true unless the pid runs from exactly
+  # that folder (every launcher cds there; a subfolder can be another demo, e.g. workshop/original-demo)
+  [ -z "$2" ] || [ "$(cwd_of "$1")" != "$2" ]
 }
 
 holder() {  # $1 = port, $2 = pid
