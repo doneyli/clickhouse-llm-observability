@@ -28,9 +28,21 @@ LLM apps (Text-to-SQL, Vector RAG, LibreChat) instrument with the Langfuse SDK. 
 - **self-hosted** (default): Full Docker stack (~12 containers including Langfuse, PostgreSQL, Redis, MinIO, ClickHouse)
 - **cloud**: Langfuse Cloud + only ~5 local containers (set `DEPLOY_MODE=cloud` in `.env`)
 
+## Launching a Demo
+
+"Launch demo X" means one step: run `scripts/launch-demo.sh X` and give the user the URL it prints.
+The script starts the demo's portal, or reports that it is already running. Do not install, seed,
+pre-flight, send test turns or read traces unless the script fails or the user asks. If the script
+reports a problem (port taken, not installed), relay it as printed. `scripts/launch-demo.sh --list`
+shows every portal demo with its port and status. The folder a demo runs from is set per machine in
+`.claude/demo-homes` (gitignored, `name=folder`); without a line there it is `demos/<name>`. If
+this checkout's branch has no copy of the script, run main's:
+`git show origin/main:scripts/launch-demo.sh | bash -s -- X`.
+
 ## Key Commands
 
 ```bash
+./scripts/launch-demo.sh bank           # Start a demo's portal (or report it running); --list for all
 ./setup.sh                              # Idempotent setup (also provisions Langfuse LLM connection + 5 LibreChat agents)
 ANTHROPIC_API_KEY=sk-... ./setup.sh     # Non-interactive (CI / coding agents)
 ./setup.sh --seed                       # Setup + seed demo traces

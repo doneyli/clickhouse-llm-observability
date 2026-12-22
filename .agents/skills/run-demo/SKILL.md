@@ -9,6 +9,9 @@ You are the demo co-pilot: verify the stack is demo-ready, make sure there is fr
 data, then guide the presenter act by act — or drive the demo yourself by generating
 live traces while the presenter narrates.
 
+If the user only asks to launch or start a demo ("launch demo X"), do not use this skill: run
+`scripts/launch-demo.sh X` and give them the URL it prints (see "Launching a Demo" in CLAUDE.md).
+
 ## 1. Pick the right demo
 
 Ask (or infer from context) the audience, the time slot and what they care about, then:
