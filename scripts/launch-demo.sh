@@ -111,7 +111,7 @@ not_installed() {  # $1 = folder; prints why $CMD cannot start there, or nothing
   fi
 }
 
-listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
+listeners() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | sort -u; }  # every pid: two can share a port on different addresses
 
 cwd_of() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
 
@@ -127,19 +127,18 @@ holder() {  # $1 = port, $2 = pid
 }
 
 state_of() {  # $1 = folder; prints running | partial | stopped | busy:<who> | missing:<why>
-  local real p pid cwd up=0 total=0 why
+  local real p pid pids up=0 total=0 why
   real="$(cd "$1" 2>/dev/null && pwd -P)"
   for p in $PORTS; do
     total=$((total + 1))
-    pid="$(listener "$p")"
-    [ -z "$pid" ] && continue
-    foreign "$pid" "$real" && { echo "busy:$(holder "$p" "$pid")"; return; }
+    pids="$(listeners "$p")"
+    [ -z "$pids" ] && continue
+    for pid in $pids; do foreign "$pid" "$real" && { echo "busy:$(holder "$p" "$pid")"; return; }; done
     up=$((up + 1))
   done
   if [ "$up" -eq "$total" ]; then echo running; return; fi
   for p in $OPT_PORTS; do  # the launch command is about to run: it touches these too
-    pid="$(listener "$p")"
-    [ -n "$pid" ] && foreign "$pid" "$real" && { echo "busy:$(holder "$p" "$pid")"; return; }
+    for pid in $(listeners "$p"); do foreign "$pid" "$real" && { echo "busy:$(holder "$p" "$pid")"; return; }; done
   done
   why="$(not_installed "$1")"
   if [ -n "$why" ]; then echo "missing:$why"
@@ -148,7 +147,7 @@ state_of() {  # $1 = folder; prints running | partial | stopped | busy:<who> | m
   fi
 }
 
-all_listening() { local p; for p in $PORTS; do [ -n "$(listener "$p")" ] || return 1; done; }
+all_listening() { local p; for p in $PORTS; do [ -n "$(listeners "$p")" ] || return 1; done; }
 
 langfuse_link() {  # the Langfuse project the demo's keys belong to, from its probe
   local base id pk sk
