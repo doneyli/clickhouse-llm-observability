@@ -13,22 +13,23 @@
 set -uo pipefail
 
 # name | aliases | ports | launch command, run from the demo folder | detach (the command backgrounds
-# its own services and returns) or fg (it blocks, so it is started detached) | what to show: empty =
-# http://localhost:<first port>, langfuse = the demo's Langfuse project (a demo without a portal) |
-# one line printed once it is up, if any.
+# its own services and returns) or fg (it blocks, so it is started detached) | env precedence (below) |
+# what to show: empty = http://localhost:<first port>, langfuse = the demo's Langfuse project (a demo
+# without a portal) | one line printed once it is up, if any.
 # Ports: every service the demo needs, the one to open first. VAR:port means the demo reads that port
-# from VAR; this script takes VAR from the shell, then the folder's .env, else the default, and exports
-# it, so the demo binds the same port the script checks.
+# from VAR. This script resolves VAR the way the demo does and exports it, so the demo binds the port
+# the script checks. Env precedence empty: the shell wins, then the folder's .env, else the default.
+# file-first[:FILEVAR]: the demo's env file wins over the shell (the file is $FILEVAR when set, else .env).
 PORTALS='
-bank-assistant|bank|PORTAL_PORT:8090 8765|./scripts/run_portal.sh|detach||
-insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210|./scripts/run_services.sh|detach||
-real-estate|realestate property|PORT:8080|./run_portal.sh|fg||
-analytics-agentic-speed|analytics scenario-explorer|PORT:8099|./run_ui.sh|fg||
-marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg||
-multi-agent-handoff|handoff a2a|BILLING_PORT:9310 TECH_SUPPORT_PORT:9311|./scripts/run_services.sh|detach|langfuse|Both A2A agents are up. Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a
-bank-assistant-workshop|workshop bank-workshop|WORKSHOP_PORT:8090 NORTHWIND_MCP_PORT:8765|.venv/bin/python workshop.py serve|fg||
-langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg||
-langfuse-rls|rls|PORT:3000|npm run dev|fg||
+bank-assistant|bank|PORTAL_PORT:8090 8765|./scripts/run_portal.sh|detach|||
+insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210|./scripts/run_services.sh|detach|||
+real-estate|realestate property|PORT:8080|./run_portal.sh|fg|||
+analytics-agentic-speed|analytics scenario-explorer|PORT:8099|./run_ui.sh|fg|||
+marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg|||
+multi-agent-handoff|handoff a2a|BILLING_PORT:9310 TECH_SUPPORT_PORT:9311|./scripts/run_services.sh|detach||langfuse|Both A2A agents are up. Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a
+bank-assistant-workshop|workshop bank-workshop|WORKSHOP_PORT:8090 NORTHWIND_MCP_PORT:8765|.venv/bin/python workshop.py serve|fg|file-first:WORKSHOP_ENV_FILE||
+langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg|||
+langfuse-rls|rls|PORT:3000|npm run dev|fg|||
 '
 
 # Run from a file or from stdin (git show origin/main:scripts/launch-demo.sh | bash -s -- bank).
@@ -39,21 +40,28 @@ common="$(git -C "$start_dir" rev-parse --path-format=absolute --git-common-dir 
 REPO="$(dirname "$common")"   # the main checkout, also when this copy sits in a worktree
 LOG_DIR="$REPO/.claude/demo-logs"
 
-lookup() {  # $1 = name or alias; sets NAME ALIASES PORT_SPEC CMD MODE SHOW HINT
-  local n a p c m s h
-  while IFS='|' read -r n a p c m s h; do
+lookup() {  # $1 = name or alias; sets NAME ALIASES PORT_SPEC CMD MODE ENV_ORDER SHOW HINT
+  local n a p c m e s h
+  while IFS='|' read -r n a p c m e s h; do
     [ -z "$n" ] && continue
     if [ "$1" = "$n" ] || [[ " $a " == *" $1 "* ]]; then
-      NAME=$n ALIASES=$a PORT_SPEC=$p CMD=$c MODE=$m SHOW=$s HINT=$h
+      NAME=$n ALIASES=$a PORT_SPEC=$p CMD=$c MODE=$m ENV_ORDER=$e SHOW=$s HINT=$h
       return 0
     fi
   done <<< "$PORTALS"
   return 1
 }
 
-env_value() {  # $1 = folder, $2 = variable; its value in the folder's .env, quotes stripped
-  [ -f "$1/.env" ] || return 0
-  grep -E "^$2=" "$1/.env" | tail -1 | cut -d= -f2- | sed -e "s/^[\"']//" -e "s/[\"']\$//"
+env_value() {  # $1 = env file, $2 = variable; its value as python-dotenv reads it (last one wins)
+  local v
+  [ -f "$1" ] || return 0
+  v="$(tr -d '\r' < "$1" | sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=[[:space:]]*//p" | tail -1)"
+  case "$v" in
+    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+    *) v="$(printf '%s' "$v" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')" ;;  # unquoted: drop " # comment"
+  esac
+  printf '%s\n' "$v"
 }
 
 folder_of() {  # $1 = demo name
@@ -65,19 +73,32 @@ folder_of() {  # $1 = demo name
   printf '%s\n' "${folder%/}"
 }
 
-resolve_ports() {  # $1 = folder; sets PORTS (effective, in order), OPEN_PORT (the first; not PORT, which some demos read) and PORT_EXPORTS
-  local tok var value
-  PORTS="" PORT_EXPORTS=""
+resolve_ports() {  # $1 = folder; sets PORTS (effective, in order), OPEN_PORT (the first; not PORT,
+  # which some demos read), PORT_EXPORTS, and BAD_PORT when a value is not a port number
+  local tok var value shell_value file_value env_file="$1/.env" file_var
+  PORTS="" PORT_EXPORTS="" BAD_PORT=""
+  case "$ENV_ORDER" in
+    file-first:*)
+      file_var="${ENV_ORDER#file-first:}"
+      if [ -n "${!file_var:-}" ]; then
+        case "${!file_var}" in /*) env_file="${!file_var}" ;; *) env_file="$1/${!file_var}" ;; esac
+      fi ;;
+  esac
   for tok in $PORT_SPEC; do
     case "$tok" in
       *:*)
         var="${tok%%:*}"
-        value="${!var:-}"
-        [ -z "$value" ] && value="$(env_value "$1" "$var" | tr -d ' ')"
+        shell_value="${!var:-}"
+        file_value="$(env_value "$env_file" "$var")"
+        case "$ENV_ORDER" in
+          file-first*) value="${file_value:-$shell_value}" ;;
+          *) value="${shell_value:-$file_value}" ;;
+        esac
         value="${value:-${tok#*:}}"
         PORT_EXPORTS="$PORT_EXPORTS $var=$value" ;;
-      *) value="$tok" ;;
+      *) var="" value="$tok" ;;
     esac
+    [[ "$value" =~ ^[0-9]+$ ]] || BAD_PORT="${BAD_PORT:-${var:-port} is '$value', not a port number}"
     PORTS="$PORTS $value"
   done
   PORTS="${PORTS# }"
@@ -124,10 +145,10 @@ all_listening() { local p; for p in $PORTS; do [ -n "$(listener "$p")" ] || retu
 
 langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
   local base id pk sk
-  base="$(env_value "$1" LANGFUSE_BASE_URL)"; base="${base:-https://cloud.langfuse.com}"; base="${base%/}"
-  id="$(env_value "$1" LANGFUSE_PROJECT_ID)"
+  base="$(env_value "$1/.env" LANGFUSE_BASE_URL)"; base="${base:-https://cloud.langfuse.com}"; base="${base%/}"
+  id="$(env_value "$1/.env" LANGFUSE_PROJECT_ID)"
   if [ -z "$id" ]; then
-    pk="$(env_value "$1" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1" LANGFUSE_SECRET_KEY)"
+    pk="$(env_value "$1/.env" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1/.env" LANGFUSE_SECRET_KEY)"
     [ -n "$pk" ] && [ -n "$sk" ] && id="$(printf 'user = "%s:%s"\n' "$pk" "$sk" \
       | curl -s -m 5 -K - "$base/api/public/projects" \
       | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin).get("data") or []; print(d[0]["id"] if d else "")' 2>/dev/null)"
@@ -146,7 +167,7 @@ if [ "${1:-}" = "--list" ]; then
   while IFS='|' read -r n _; do
     [ -z "$n" ] && continue
     lookup "$n"
-    dir="$(folder_of "$NAME")"; resolve_ports "$dir"; state="$(state_of "$dir")"
+    dir="$(folder_of "$NAME")"; resolve_ports "$dir"; state="$(state_of "$dir")"; [ -n "$BAD_PORT" ] && state=badport
     printf '%-31s %-28s %-5s %-9s %s\n' "$NAME" "$ALIASES" "$OPEN_PORT" "${state%%:*}" "$(relative "$dir")"
   done <<< "$PORTALS"
   exit 0
@@ -171,6 +192,7 @@ fi
 
 DIR="$(folder_of "$NAME")"
 resolve_ports "$DIR"
+[ -n "$BAD_PORT" ] && { echo "✗ $NAME not started: $BAD_PORT"; exit 1; }
 up() {  # $1 = how it got here; prints what to open, then exits 0
   echo "✓ $NAME $1 → $(target_of "$DIR")"
   [ -n "$HINT" ] && echo "  $HINT"
