@@ -12,20 +12,23 @@
 # Exit 0: the portal is up (started now or already running). 1: not started, reason printed. 2: usage.
 set -uo pipefail
 
-# name | aliases | port to wait for | launch command, run from the demo folder | detach (the command
-# backgrounds its own services and returns) or fg (it blocks, so it is started detached) | .env
-# variable that overrides the port, if any | what to show: empty = http://localhost:<port>, langfuse =
-# the demo's Langfuse project (a demo without a portal) | one line printed after it is up, if any
+# name | aliases | ports | launch command, run from the demo folder | detach (the command backgrounds
+# its own services and returns) or fg (it blocks, so it is started detached) | what to show: empty =
+# http://localhost:<first port>, langfuse = the demo's Langfuse project (a demo without a portal) |
+# one line printed once it is up, if any.
+# Ports: every service the demo needs, the one to open first. VAR:port means the demo reads that port
+# from VAR; this script takes VAR from the shell, then the folder's .env, else the default, and exports
+# it, so the demo binds the same port the script checks.
 PORTALS='
-bank-assistant|bank|8090|./scripts/run_portal.sh|detach||||
-insurance-claims|insurance claims|8095|./scripts/run_services.sh|detach||||
-real-estate|realestate property|8080|./run_portal.sh|fg||||
-analytics-agentic-speed|analytics scenario-explorer|8099|./run_ui.sh|fg||||
-marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg||||
-multi-agent-handoff|handoff a2a|9310|./scripts/run_services.sh|detach||langfuse|A2A agents up (billing :9310, tech-support :9311). Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a|
-bank-assistant-workshop|workshop bank-workshop|8090|.venv/bin/python workshop.py serve|fg|WORKSHOP_PORT|||
-langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg||||
-langfuse-rls|rls|3000|npm run dev|fg||||
+bank-assistant|bank|PORTAL_PORT:8090 8765|./scripts/run_portal.sh|detach||
+insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210|./scripts/run_services.sh|detach||
+real-estate|realestate property|PORT:8080|./run_portal.sh|fg||
+analytics-agentic-speed|analytics scenario-explorer|PORT:8099|./run_ui.sh|fg||
+marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg||
+multi-agent-handoff|handoff a2a|BILLING_PORT:9310 TECH_SUPPORT_PORT:9311|./scripts/run_services.sh|detach|langfuse|Both A2A agents are up. Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a
+bank-assistant-workshop|workshop bank-workshop|WORKSHOP_PORT:8090 NORTHWIND_MCP_PORT:8765|.venv/bin/python workshop.py serve|fg||
+langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg||
+langfuse-rls|rls|PORT:3000|npm run dev|fg||
 '
 
 # Run from a file or from stdin (git show origin/main:scripts/launch-demo.sh | bash -s -- bank).
@@ -36,12 +39,12 @@ common="$(git -C "$start_dir" rev-parse --path-format=absolute --git-common-dir 
 REPO="$(dirname "$common")"   # the main checkout, also when this copy sits in a worktree
 LOG_DIR="$REPO/.claude/demo-logs"
 
-lookup() {  # $1 = name or alias; sets NAME ALIASES PORT CMD MODE PORT_VAR SHOW HINT
-  local n a p c m v s h
-  while IFS='|' read -r n a p c m v s h _; do
+lookup() {  # $1 = name or alias; sets NAME ALIASES PORT_SPEC CMD MODE SHOW HINT
+  local n a p c m s h
+  while IFS='|' read -r n a p c m s h; do
     [ -z "$n" ] && continue
     if [ "$1" = "$n" ] || [[ " $a " == *" $1 "* ]]; then
-      NAME=$n ALIASES=$a PORT=$p CMD=$c MODE=$m PORT_VAR=$v SHOW=$s HINT=$h
+      NAME=$n ALIASES=$a PORT_SPEC=$p CMD=$c MODE=$m SHOW=$s HINT=$h
       return 0
     fi
   done <<< "$PORTALS"
@@ -53,23 +56,6 @@ env_value() {  # $1 = folder, $2 = variable; its value in the folder's .env, quo
   grep -E "^$2=" "$1/.env" | tail -1 | cut -d= -f2- | sed -e "s/^[\"']//" -e "s/[\"']\$//"
 }
 
-langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
-  local base id pk sk
-  base="$(env_value "$1" LANGFUSE_BASE_URL)"; base="${base:-https://cloud.langfuse.com}"; base="${base%/}"
-  id="$(env_value "$1" LANGFUSE_PROJECT_ID)"
-  if [ -z "$id" ]; then
-    pk="$(env_value "$1" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1" LANGFUSE_SECRET_KEY)"
-    [ -n "$pk" ] && [ -n "$sk" ] && id="$(printf 'user = "%s:%s"\n' "$pk" "$sk" \
-      | curl -s -m 5 -K - "$base/api/public/projects" \
-      | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin).get("data") or []; print(d[0]["id"] if d else "")' 2>/dev/null)"
-  fi
-  if [ -n "$id" ]; then printf '%s/project/%s\n' "$base" "$id"; else printf '%s\n' "$base"; fi
-}
-
-target_of() {  # $1 = folder; what to open
-  if [ "$SHOW" = langfuse ]; then langfuse_link "$1"; else printf 'http://localhost:%s\n' "$PORT"; fi
-}
-
 folder_of() {  # $1 = demo name
   local line="" folder=""
   [ -f "$REPO/.claude/demo-homes" ] && line="$(grep -E "^$1=" "$REPO/.claude/demo-homes" | tail -1)"
@@ -79,10 +65,23 @@ folder_of() {  # $1 = demo name
   printf '%s\n' "${folder%/}"
 }
 
-port_in() {  # $1 = folder; the port, after the folder's .env override
-  local value=""
-  [ -n "$PORT_VAR" ] && value="$(env_value "$1" "$PORT_VAR" | tr -d ' ')"
-  printf '%s\n' "${value:-$PORT}"
+resolve_ports() {  # $1 = folder; sets PORTS (effective, in order), OPEN_PORT (the first; not PORT, which some demos read) and PORT_EXPORTS
+  local tok var value
+  PORTS="" PORT_EXPORTS=""
+  for tok in $PORT_SPEC; do
+    case "$tok" in
+      *:*)
+        var="${tok%%:*}"
+        value="${!var:-}"
+        [ -z "$value" ] && value="$(env_value "$1" "$var" | tr -d ' ')"
+        value="${value:-${tok#*:}}"
+        PORT_EXPORTS="$PORT_EXPORTS $var=$value" ;;
+      *) value="$tok" ;;
+    esac
+    PORTS="$PORTS $value"
+  done
+  PORTS="${PORTS# }"
+  OPEN_PORT="${PORTS%% *}"
 }
 
 not_installed() {  # $1 = folder; prints why $CMD cannot start there, or nothing
@@ -98,29 +97,57 @@ not_installed() {  # $1 = folder; prints why $CMD cannot start there, or nothing
 
 listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
 
-state_of() {  # $1 = folder, $2 = port; prints running | stopped | busy:<who> | missing:<why>
-  local pid cwd real why
-  pid="$(listener "$2")"
-  if [ -n "$pid" ]; then
+state_of() {  # $1 = folder; prints running | partial | stopped | busy:<who> | missing:<why>
+  local real p pid cwd up=0 total=0 why
+  real="$(cd "$1" 2>/dev/null && pwd -P)"
+  for p in $PORTS; do
+    total=$((total + 1))
+    pid="$(listener "$p")"
+    [ -z "$pid" ] && continue
     cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
-    real="$(cd "$1" 2>/dev/null && pwd -P)"
-    if [ -n "$real" ] && { [ "$cwd" = "$real" ] || [[ "$cwd" == "$real"/* ]]; }; then echo running; return; fi
-    echo "busy:pid $pid ($(basename "$(ps -o comm= -p "$pid")")) running from ${cwd:-unknown folder}"
+    if [ -n "$real" ] && { [ "$cwd" = "$real" ] || [[ "$cwd" == "$real"/* ]]; }; then
+      up=$((up + 1))
+      continue
+    fi
+    echo "busy::$p is taken by pid $pid ($(basename "$(ps -o comm= -p "$pid")")) running from ${cwd:-an unknown folder}"
     return
-  fi
+  done
+  if [ "$up" -eq "$total" ]; then echo running; return; fi
   why="$(not_installed "$1")"
-  if [ -n "$why" ]; then echo "missing:$why"; else echo stopped; fi
+  if [ -n "$why" ]; then echo "missing:$why"
+  elif [ "$up" -gt 0 ]; then echo partial
+  else echo stopped
+  fi
+}
+
+all_listening() { local p; for p in $PORTS; do [ -n "$(listener "$p")" ] || return 1; done; }
+
+langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
+  local base id pk sk
+  base="$(env_value "$1" LANGFUSE_BASE_URL)"; base="${base:-https://cloud.langfuse.com}"; base="${base%/}"
+  id="$(env_value "$1" LANGFUSE_PROJECT_ID)"
+  if [ -z "$id" ]; then
+    pk="$(env_value "$1" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1" LANGFUSE_SECRET_KEY)"
+    [ -n "$pk" ] && [ -n "$sk" ] && id="$(printf 'user = "%s:%s"\n' "$pk" "$sk" \
+      | curl -s -m 5 -K - "$base/api/public/projects" \
+      | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin).get("data") or []; print(d[0]["id"] if d else "")' 2>/dev/null)"
+  fi
+  if [ -n "$id" ]; then printf '%s/project/%s\n' "$base" "$id"; else printf '%s\n' "$base"; fi
+}
+
+target_of() {  # $1 = folder; what to open
+  if [ "$SHOW" = langfuse ]; then langfuse_link "$1"; else printf 'http://localhost:%s\n' "$OPEN_PORT"; fi
 }
 
 relative() { case "$1" in "$REPO"/*) printf '%s\n' "${1#"$REPO"/}" ;; *) printf '%s\n' "$1" ;; esac; }
 
 if [ "${1:-}" = "--list" ]; then
   printf '%-31s %-28s %-5s %-9s %s\n' DEMO ALIASES PORT STATUS FOLDER
-  while IFS='|' read -r n _ _ _ _ _; do
+  while IFS='|' read -r n _; do
     [ -z "$n" ] && continue
     lookup "$n"
-    dir="$(folder_of "$NAME")"; port="$(port_in "$dir")"; state="$(state_of "$dir" "$port")"
-    printf '%-31s %-28s %-5s %-9s %s\n' "$NAME" "$ALIASES" "$port" "${state%%:*}" "$(relative "$dir")"
+    dir="$(folder_of "$NAME")"; resolve_ports "$dir"; state="$(state_of "$dir")"
+    printf '%-31s %-28s %-5s %-9s %s\n' "$NAME" "$ALIASES" "$OPEN_PORT" "${state%%:*}" "$(relative "$dir")"
   done <<< "$PORTALS"
   exit 0
 fi
@@ -137,33 +164,35 @@ if ! lookup "$1"; then
     printf '%s\n' "$manifest" | grep -E '^\s+run:' | head -1 | sed 's/^ *run: */  /'
   else
     echo "✗ unknown demo '$1'. Portal demos:"
-    while IFS='|' read -r n a _ _ _ _; do [ -n "$n" ] && echo "  $n ($a)"; done <<< "$PORTALS"
+    while IFS='|' read -r n a _; do [ -n "$n" ] && echo "  $n ($a)"; done <<< "$PORTALS"
   fi
   exit 2
 fi
 
 DIR="$(folder_of "$NAME")"
-PORT="$(port_in "$DIR")"
+resolve_ports "$DIR"
 up() {  # $1 = how it got here; prints what to open, then exits 0
   echo "✓ $NAME $1 → $(target_of "$DIR")"
   [ -n "$HINT" ] && echo "  $HINT"
   exit 0
 }
-state="$(state_of "$DIR" "$PORT")"
+state="$(state_of "$DIR")"
 case "$state" in
   running) up "is already running" ;;
   busy:*)
-    echo "✗ :$PORT is taken by ${state#busy:}"
+    echo "✗ ${state#busy:}"
     echo "  Not started. Stop that process, or point .claude/demo-homes at its folder if it is this demo."
     exit 1 ;;
   missing:*)
     echo "✗ $NAME is not installed: ${state#missing:}"
     echo "  Not started. Install it there (demo.yaml commands.install) or set $NAME=<folder> in .claude/demo-homes."
     exit 1 ;;
+  partial) echo "• $NAME is partly up (ports $PORTS); running its launch command to start the rest" ;;
 esac
 
 # Shell-exported Langfuse keys outrank the demo's .env in several demos (see CLAUDE.md).
 unset LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST LANGFUSE_BASE_URL
+for assignment in $PORT_EXPORTS; do export "${assignment?}"; done
 mkdir -p "$LOG_DIR"
 log="$LOG_DIR/$NAME.log"
 cd "$DIR" || exit 1
@@ -180,14 +209,14 @@ else
 fi
 
 for _ in $(seq 1 120); do
-  [ -n "$(listener "$PORT")" ] && up "is up"
+  all_listening && up "is up"
   if [ -n "${started:-}" ] && ! kill -0 "$started" 2>/dev/null; then
-    echo "✗ $CMD exited before :$PORT opened. Last log lines ($log):"
+    echo "✗ $CMD exited before ports $PORTS were all open. Last log lines ($log):"
     tail -15 "$log"
     exit 1
   fi
   sleep 0.5
 done
-echo "✗ nothing listens on :$PORT after 60 s. Last log lines ($log):"
+echo "✗ ports $PORTS were not all open after 60 s. Last log lines ($log):"
 tail -15 "$log"
 exit 1
