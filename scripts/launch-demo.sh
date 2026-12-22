@@ -12,18 +12,20 @@
 # Exit 0: the portal is up (started now or already running). 1: not started, reason printed. 2: usage.
 set -uo pipefail
 
-# name | aliases | port | launch command, run from the demo folder | detach (the command backgrounds
-# its own services and returns) or fg (it blocks, so it is started detached) | .env variable that
-# overrides the port, if any
+# name | aliases | port to wait for | launch command, run from the demo folder | detach (the command
+# backgrounds its own services and returns) or fg (it blocks, so it is started detached) | .env
+# variable that overrides the port, if any | what to show: empty = http://localhost:<port>, langfuse =
+# the demo's Langfuse project (a demo without a portal) | one line printed after it is up, if any
 PORTALS='
-bank-assistant|bank|8090|./scripts/run_portal.sh|detach|
-insurance-claims|insurance claims|8095|./scripts/run_services.sh|detach|
-real-estate|realestate property|8080|./run_portal.sh|fg|
-analytics-agentic-speed|analytics scenario-explorer|8099|./run_ui.sh|fg|
-marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg|
-bank-assistant-workshop|workshop bank-workshop|8090|.venv/bin/python workshop.py serve|fg|WORKSHOP_PORT
-langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg|
-langfuse-rls|rls|3000|npm run dev|fg|
+bank-assistant|bank|8090|./scripts/run_portal.sh|detach||||
+insurance-claims|insurance claims|8095|./scripts/run_services.sh|detach||||
+real-estate|realestate property|8080|./run_portal.sh|fg||||
+analytics-agentic-speed|analytics scenario-explorer|8099|./run_ui.sh|fg||||
+marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg||||
+multi-agent-handoff|handoff a2a|9310|./scripts/run_services.sh|detach||langfuse|A2A agents up (billing :9310, tech-support :9311). Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a|
+bank-assistant-workshop|workshop bank-workshop|8090|.venv/bin/python workshop.py serve|fg|WORKSHOP_PORT|||
+langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg||||
+langfuse-rls|rls|3000|npm run dev|fg||||
 '
 
 # Run from a file or from stdin (git show origin/main:scripts/launch-demo.sh | bash -s -- bank).
@@ -34,16 +36,38 @@ common="$(git -C "$start_dir" rev-parse --path-format=absolute --git-common-dir 
 REPO="$(dirname "$common")"   # the main checkout, also when this copy sits in a worktree
 LOG_DIR="$REPO/.claude/demo-logs"
 
-lookup() {  # $1 = name or alias; sets NAME ALIASES PORT CMD MODE PORT_VAR
-  local n a p c m v
-  while IFS='|' read -r n a p c m v; do
+lookup() {  # $1 = name or alias; sets NAME ALIASES PORT CMD MODE PORT_VAR SHOW HINT
+  local n a p c m v s h
+  while IFS='|' read -r n a p c m v s h _; do
     [ -z "$n" ] && continue
     if [ "$1" = "$n" ] || [[ " $a " == *" $1 "* ]]; then
-      NAME=$n ALIASES=$a PORT=$p CMD=$c MODE=$m PORT_VAR=$v
+      NAME=$n ALIASES=$a PORT=$p CMD=$c MODE=$m PORT_VAR=$v SHOW=$s HINT=$h
       return 0
     fi
   done <<< "$PORTALS"
   return 1
+}
+
+env_value() {  # $1 = folder, $2 = variable; its value in the folder's .env, quotes stripped
+  [ -f "$1/.env" ] || return 0
+  grep -E "^$2=" "$1/.env" | tail -1 | cut -d= -f2- | sed -e "s/^[\"']//" -e "s/[\"']\$//"
+}
+
+langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
+  local base id pk sk
+  base="$(env_value "$1" LANGFUSE_BASE_URL)"; base="${base:-https://cloud.langfuse.com}"; base="${base%/}"
+  id="$(env_value "$1" LANGFUSE_PROJECT_ID)"
+  if [ -z "$id" ]; then
+    pk="$(env_value "$1" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1" LANGFUSE_SECRET_KEY)"
+    [ -n "$pk" ] && [ -n "$sk" ] && id="$(printf 'user = "%s:%s"\n' "$pk" "$sk" \
+      | curl -s -m 5 -K - "$base/api/public/projects" \
+      | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin).get("data") or []; print(d[0]["id"] if d else "")' 2>/dev/null)"
+  fi
+  if [ -n "$id" ]; then printf '%s/project/%s\n' "$base" "$id"; else printf '%s\n' "$base"; fi
+}
+
+target_of() {  # $1 = folder; what to open
+  if [ "$SHOW" = langfuse ]; then langfuse_link "$1"; else printf 'http://localhost:%s\n' "$PORT"; fi
 }
 
 folder_of() {  # $1 = demo name
@@ -57,9 +81,7 @@ folder_of() {  # $1 = demo name
 
 port_in() {  # $1 = folder; the port, after the folder's .env override
   local value=""
-  if [ -n "$PORT_VAR" ] && [ -f "$1/.env" ]; then
-    value="$(grep -E "^${PORT_VAR}=" "$1/.env" | tail -1 | cut -d= -f2- | tr -d "\"' ")"
-  fi
+  [ -n "$PORT_VAR" ] && value="$(env_value "$1" "$PORT_VAR" | tr -d ' ')"
   printf '%s\n' "${value:-$PORT}"
 }
 
@@ -122,10 +144,14 @@ fi
 
 DIR="$(folder_of "$NAME")"
 PORT="$(port_in "$DIR")"
-URL="http://localhost:$PORT"
+up() {  # $1 = how it got here; prints what to open, then exits 0
+  echo "✓ $NAME $1 → $(target_of "$DIR")"
+  [ -n "$HINT" ] && echo "  $HINT"
+  exit 0
+}
 state="$(state_of "$DIR" "$PORT")"
 case "$state" in
-  running) echo "✓ $NAME is already running → $URL"; exit 0 ;;
+  running) up "is already running" ;;
   busy:*)
     echo "✗ :$PORT is taken by ${state#busy:}"
     echo "  Not started. Stop that process, or point .claude/demo-homes at its folder if it is this demo."
@@ -154,7 +180,7 @@ else
 fi
 
 for _ in $(seq 1 120); do
-  [ -n "$(listener "$PORT")" ] && { echo "✓ $NAME → $URL"; exit 0; }
+  [ -n "$(listener "$PORT")" ] && up "is up"
   if [ -n "${started:-}" ] && ! kill -0 "$started" 2>/dev/null; then
     echo "✗ $CMD exited before :$PORT opened. Last log lines ($log):"
     tail -15 "$log"
