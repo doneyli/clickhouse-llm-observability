@@ -13,23 +13,25 @@
 set -uo pipefail
 
 # name | aliases | ports | launch command, run from the demo folder | detach (the command backgrounds
-# its own services and returns) or fg (it blocks, so it is started detached) | env precedence (below) |
-# what to show: empty = http://localhost:<first port>, langfuse = the demo's Langfuse project (a demo
-# without a portal) | one line printed once it is up, if any.
+# its own services and returns) or fg (it blocks, so it is started detached) | probe (below) | what to
+# show: empty = http://localhost:<first port>, langfuse = the demo's Langfuse project (a demo without a
+# portal) | one line printed once it is up, if any.
 # Ports: every service the demo needs, the one to open first. VAR:port means the demo reads that port
-# from VAR. This script resolves VAR the way the demo does and exports it, so the demo binds the port
-# the script checks. ?port: the launch command also starts or stops something there, but the demo
-# counts as up without it; it is only checked for another folder's process. Env precedence empty: the
-# shell wins, then the folder's .env, else the default. file-first[:FILEVAR]: the demo's env file wins
-# over the shell (the file is $FILEVAR when set, else .env).
+# from VAR, port being its default. ?port: the launch command also starts or stops something there, but
+# the demo counts as up without it; it is only checked for another folder's process.
+# Probe: Python run with the demo's .venv in its folder, printing VAR=value lines. A demo that reads
+# its settings from env files gets one, so the ports checked are the ones its own config resolves
+# (profile overlays and precedence included); for the rest, VAR comes from the shell, else the default.
+# For a langfuse demo it also prints LANGFUSE_BASE_URL, LANGFUSE_PROJECT_ID and the keys. Double
+# quotes only, and no pipe character.
 PORTALS='
 bank-assistant|bank|PORTAL_PORT:8090 8765|./scripts/run_portal.sh|detach|||
-insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210 ?8768 ?9211 ?8770|./scripts/run_services.sh|detach|||
+insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210 ?8768 ?9211 ?8770|./scripts/run_services.sh|detach|from claims import config; print("CLAIMS_MCP_PORT=%s" % config.MCP_PORT); print("DOC_INTAKE_PORT=%s" % config.DOC_INTAKE_PORT)||
 real-estate|realestate property|PORT:8080|./run_portal.sh|fg|||
 analytics-agentic-speed|analytics scenario-explorer|PORT:8099|./run_ui.sh|fg|||
 marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg|||
-multi-agent-handoff|handoff a2a|BILLING_PORT:9310 TECH_SUPPORT_PORT:9311|./scripts/run_services.sh|detach||langfuse|Both A2A agents are up. Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a
-bank-assistant-workshop|workshop bank-workshop|WORKSHOP_PORT:8090 NORTHWIND_MCP_PORT:8765|.venv/bin/python workshop.py serve|fg|file-first:WORKSHOP_ENV_FILE||
+multi-agent-handoff|handoff a2a|BILLING_PORT:9310 TECH_SUPPORT_PORT:9311|./scripts/run_services.sh|detach|from handoff import config as c; print("BILLING_PORT=%s" % c.PORTS["billing"]); print("TECH_SUPPORT_PORT=%s" % c.PORTS["tech-support"]); print("LANGFUSE_BASE_URL=%s" % c.LANGFUSE_BASE_URL); [print("%s=%s" % (k, c.setting(k) or "")) for k in ("LANGFUSE_PROJECT_ID", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")]|langfuse|Both A2A agents are up. Hero turn: .venv/bin/python scripts/run_scenario.py hero-outage-credit --topology a2a
+bank-assistant-workshop|workshop bank-workshop|WORKSHOP_PORT:8090 NORTHWIND_MCP_PORT:8765|.venv/bin/python workshop.py serve|fg|import sys; sys.path.insert(0, "src"); from northwind import config; print("WORKSHOP_PORT=%s" % config.PORT); print("NORTHWIND_MCP_PORT=%s" % config.MCP_PORT)||
 langfuse-enterprise-operations|enterprise operations ops|8091|./scripts/run-portal.sh|fg|||
 langfuse-rls|rls|PORT:3000|npm run dev|fg|||
 '
@@ -41,38 +43,20 @@ common="$(git -C "$start_dir" rev-parse --path-format=absolute --git-common-dir 
   || { echo "✗ run this inside the clickhouse-llm-observability repository"; exit 2; }
 REPO="$(dirname "$common")"   # the main checkout, also when this copy sits in a worktree
 LOG_DIR="$REPO/.claude/demo-logs"
+# Shell-exported Langfuse keys outrank the demo's .env in several demos (see CLAUDE.md). Unset before
+# any probe, so probes see what the launched demo will see.
+unset LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST LANGFUSE_BASE_URL
 
-lookup() {  # $1 = name or alias; sets NAME ALIASES PORT_SPEC CMD MODE ENV_ORDER SHOW HINT
+lookup() {  # $1 = name or alias; sets NAME ALIASES PORT_SPEC CMD MODE PROBE SHOW HINT
   local n a p c m e s h
   while IFS='|' read -r n a p c m e s h; do
     [ -z "$n" ] && continue
     if [ "$1" = "$n" ] || [[ " $a " == *" $1 "* ]]; then
-      NAME=$n ALIASES=$a PORT_SPEC=$p CMD=$c MODE=$m ENV_ORDER=$e SHOW=$s HINT=$h
+      NAME=$n ALIASES=$a PORT_SPEC=$p CMD=$c MODE=$m PROBE=$e SHOW=$s HINT=$h
       return 0
     fi
   done <<< "$PORTALS"
   return 1
-}
-
-env_value() {  # $1 = env file, $2 = variable[, $3 = depth]; its value as python-dotenv reads it (last one wins)
-  local v whole name default sub depth="${3:-0}" ref='\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}'
-  [ -f "$1" ] || return 0
-  v="$(tr -d '\r' < "$1" | sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?$2[[:space:]]*=[[:space:]]*//p" | tail -1)"
-  case "$v" in
-    \"*) v="${v#\"}"; v="${v%%\"*}" ;;
-    \'*) v="${v#\'}"; v="${v%%\'*}" ;;
-    *) v="$(printf '%s' "$v" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')" ;;  # unquoted: drop " # comment"
-  esac
-  # ${NAME} and ${NAME:-default}, as python-dotenv expands them: the file's value, then the shell's, then the default
-  while [ "$depth" -lt 10 ] && [[ "$v" =~ $ref ]]; do
-    whole="${BASH_REMATCH[0]}" name="${BASH_REMATCH[1]}" default="${BASH_REMATCH[3]}"
-    sub="$(env_value "$1" "$name" $((depth + 1)))"
-    [ -z "$sub" ] && sub="${!name:-}"
-    [ -z "$sub" ] && sub="$default"
-    v="${v/"$whole"/$sub}"
-    depth=$((depth + 1))
-  done
-  printf '%s\n' "$v"
 }
 
 folder_of() {  # $1 = demo name
@@ -84,31 +68,29 @@ folder_of() {  # $1 = demo name
   printf '%s\n' "${folder%/}"
 }
 
+probe() {  # $1 = folder; runs $PROBE there, sets PROBED (VAR=value lines; empty when it fails)
+  PROBED=""
+  [ -n "$PROBE" ] && [ -x "$1/.venv/bin/python" ] \
+    && PROBED="$(cd "$1" && .venv/bin/python -c "$PROBE" 2>/dev/null)"
+  return 0
+}
+
+probed() { printf '%s\n' "$PROBED" | sed -n "s/^$1=//p" | tail -1; }  # $1 = variable
+
 resolve_ports() {  # $1 = folder; sets PORTS (required, in order), OPT_PORTS (?port), OPEN_PORT (the
-  # first; not PORT, which some demos read), PORT_EXPORTS, and BAD_PORT when a value is not a port number
-  local tok var value shell_value file_value env_file="$1/.env" file_var optional
-  PORTS="" OPT_PORTS="" PORT_EXPORTS="" BAD_PORT=""
-  case "$ENV_ORDER" in
-    file-first:*)
-      file_var="${ENV_ORDER#file-first:}"
-      if [ -n "${!file_var:-}" ]; then
-        case "${!file_var}" in /*) env_file="${!file_var}" ;; *) env_file="$1/${!file_var}" ;; esac
-      fi ;;
-  esac
+  # first; not PORT, which some demos read), and BAD_PORT when a value is not a port number
+  local tok var value optional
+  PORTS="" OPT_PORTS="" BAD_PORT=""
+  probe "$1"
   for tok in $PORT_SPEC; do
     optional=""
     case "$tok" in \?*) optional=1; tok="${tok#\?}" ;; esac
     case "$tok" in
       *:*)
         var="${tok%%:*}"
-        shell_value="${!var:-}"
-        file_value="$(env_value "$env_file" "$var")"
-        case "$ENV_ORDER" in
-          file-first*) value="${file_value:-$shell_value}" ;;
-          *) value="${shell_value:-$file_value}" ;;
-        esac
-        value="${value:-${tok#*:}}"
-        PORT_EXPORTS="$PORT_EXPORTS $var=$value" ;;
+        value="$(probed "$var")"
+        [ -z "$value" ] && value="${!var:-}"
+        [ -z "$value" ] && value="${tok#*:}" ;;
       *) var="" value="$tok" ;;
     esac
     [[ "$value" =~ ^[0-9]+$ ]] || BAD_PORT="${BAD_PORT:-${var:-port} is '$value', not a port number}"
@@ -168,12 +150,12 @@ state_of() {  # $1 = folder; prints running | partial | stopped | busy:<who> | m
 
 all_listening() { local p; for p in $PORTS; do [ -n "$(listener "$p")" ] || return 1; done; }
 
-langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
+langfuse_link() {  # the Langfuse project the demo's keys belong to, from its probe
   local base id pk sk
-  base="$(env_value "$1/.env" LANGFUSE_BASE_URL)"; base="${base:-https://us.cloud.langfuse.com}"; base="${base%/}"  # the demos' default
-  id="$(env_value "$1/.env" LANGFUSE_PROJECT_ID)"
+  base="$(probed LANGFUSE_BASE_URL)"; base="${base:-https://us.cloud.langfuse.com}"; base="${base%/}"  # the demos' default
+  id="$(probed LANGFUSE_PROJECT_ID)"
   if [ -z "$id" ]; then
-    pk="$(env_value "$1/.env" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1/.env" LANGFUSE_SECRET_KEY)"
+    pk="$(probed LANGFUSE_PUBLIC_KEY)"; sk="$(probed LANGFUSE_SECRET_KEY)"
     [ -n "$pk" ] && [ -n "$sk" ] && id="$(printf 'user = "%s:%s"\n' "$pk" "$sk" \
       | curl -s -m 5 -K - "$base/api/public/projects" \
       | /usr/bin/python3 -c 'import json, sys; d = json.load(sys.stdin).get("data") or []; print(d[0]["id"] if d else "")' 2>/dev/null)"
@@ -181,8 +163,8 @@ langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
   if [ -n "$id" ]; then printf '%s/project/%s\n' "$base" "$id"; else printf '%s\n' "$base"; fi
 }
 
-target_of() {  # $1 = folder; what to open
-  if [ "$SHOW" = langfuse ]; then langfuse_link "$1"; else printf 'http://localhost:%s\n' "$OPEN_PORT"; fi
+target_of() {  # what to open
+  if [ "$SHOW" = langfuse ]; then langfuse_link; else printf 'http://localhost:%s\n' "$OPEN_PORT"; fi
 }
 
 relative() { case "$1" in "$REPO"/*) printf '%s\n' "${1#"$REPO"/}" ;; *) printf '%s\n' "$1" ;; esac; }
@@ -219,7 +201,7 @@ DIR="$(folder_of "$NAME")"
 resolve_ports "$DIR"
 [ -n "$BAD_PORT" ] && { echo "✗ $NAME not started: $BAD_PORT"; exit 1; }
 up() {  # $1 = how it got here; prints what to open, then exits 0
-  echo "✓ $NAME $1 → $(target_of "$DIR")"
+  echo "✓ $NAME $1 → $(target_of)"
   [ -n "$HINT" ] && echo "  $HINT"
   exit 0
 }
@@ -243,9 +225,6 @@ case "$state" in
     echo "• $NAME is partly up (ports $PORTS); running its launch command to start the rest" ;;
 esac
 
-# Shell-exported Langfuse keys outrank the demo's .env in several demos (see CLAUDE.md).
-unset LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST LANGFUSE_BASE_URL
-for assignment in $PORT_EXPORTS; do export "${assignment?}"; done
 mkdir -p "$LOG_DIR"
 log="$LOG_DIR/$NAME.log"
 cd "$DIR" || exit 1
