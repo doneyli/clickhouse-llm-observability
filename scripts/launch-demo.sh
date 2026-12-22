@@ -18,11 +18,13 @@ set -uo pipefail
 # without a portal) | one line printed once it is up, if any.
 # Ports: every service the demo needs, the one to open first. VAR:port means the demo reads that port
 # from VAR. This script resolves VAR the way the demo does and exports it, so the demo binds the port
-# the script checks. Env precedence empty: the shell wins, then the folder's .env, else the default.
-# file-first[:FILEVAR]: the demo's env file wins over the shell (the file is $FILEVAR when set, else .env).
+# the script checks. ?port: the launch command also starts or stops something there, but the demo
+# counts as up without it; it is only checked for another folder's process. Env precedence empty: the
+# shell wins, then the folder's .env, else the default. file-first[:FILEVAR]: the demo's env file wins
+# over the shell (the file is $FILEVAR when set, else .env).
 PORTALS='
 bank-assistant|bank|PORTAL_PORT:8090 8765|./scripts/run_portal.sh|detach|||
-insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210|./scripts/run_services.sh|detach|||
+insurance-claims|insurance claims|8095 CLAIMS_MCP_PORT:8767 DOC_INTAKE_PORT:9210 ?8768 ?9211 ?8770|./scripts/run_services.sh|detach|||
 real-estate|realestate property|PORT:8080|./run_portal.sh|fg|||
 analytics-agentic-speed|analytics scenario-explorer|PORT:8099|./run_ui.sh|fg|||
 marketing-agent-debugging|marketing|8097|.venv/bin/python webapp/server.py|fg|||
@@ -73,10 +75,10 @@ folder_of() {  # $1 = demo name
   printf '%s\n' "${folder%/}"
 }
 
-resolve_ports() {  # $1 = folder; sets PORTS (effective, in order), OPEN_PORT (the first; not PORT,
-  # which some demos read), PORT_EXPORTS, and BAD_PORT when a value is not a port number
-  local tok var value shell_value file_value env_file="$1/.env" file_var
-  PORTS="" PORT_EXPORTS="" BAD_PORT=""
+resolve_ports() {  # $1 = folder; sets PORTS (required, in order), OPT_PORTS (?port), OPEN_PORT (the
+  # first; not PORT, which some demos read), PORT_EXPORTS, and BAD_PORT when a value is not a port number
+  local tok var value shell_value file_value env_file="$1/.env" file_var optional
+  PORTS="" OPT_PORTS="" PORT_EXPORTS="" BAD_PORT=""
   case "$ENV_ORDER" in
     file-first:*)
       file_var="${ENV_ORDER#file-first:}"
@@ -85,6 +87,8 @@ resolve_ports() {  # $1 = folder; sets PORTS (effective, in order), OPEN_PORT (t
       fi ;;
   esac
   for tok in $PORT_SPEC; do
+    optional=""
+    case "$tok" in \?*) optional=1; tok="${tok#\?}" ;; esac
     case "$tok" in
       *:*)
         var="${tok%%:*}"
@@ -99,9 +103,9 @@ resolve_ports() {  # $1 = folder; sets PORTS (effective, in order), OPEN_PORT (t
       *) var="" value="$tok" ;;
     esac
     [[ "$value" =~ ^[0-9]+$ ]] || BAD_PORT="${BAD_PORT:-${var:-port} is '$value', not a port number}"
-    PORTS="$PORTS $value"
+    if [ -n "$optional" ]; then OPT_PORTS="$OPT_PORTS $value"; else PORTS="$PORTS $value"; fi
   done
-  PORTS="${PORTS# }"
+  PORTS="${PORTS# }" OPT_PORTS="${OPT_PORTS# }"
   OPEN_PORT="${PORTS%% *}"
 }
 
@@ -118,6 +122,20 @@ not_installed() {  # $1 = folder; prints why $CMD cannot start there, or nothing
 
 listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
 
+cwd_of() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
+
+foreign() {  # $1 = pid, $2 = the demo folder (physical path); true when the pid runs from elsewhere
+  local cwd
+  cwd="$(cwd_of "$1")"
+  [ -z "$2" ] || { [ "$cwd" != "$2" ] && [[ "$cwd" != "$2"/* ]]; }
+}
+
+holder() {  # $1 = port, $2 = pid
+  local cwd
+  cwd="$(cwd_of "$2")"
+  echo ":$1 is taken by pid $2 ($(basename "$(ps -o comm= -p "$2")")) running from ${cwd:-an unknown folder}"
+}
+
 state_of() {  # $1 = folder; prints running | partial | stopped | busy:<who> | missing:<why>
   local real p pid cwd up=0 total=0 why
   real="$(cd "$1" 2>/dev/null && pwd -P)"
@@ -125,15 +143,14 @@ state_of() {  # $1 = folder; prints running | partial | stopped | busy:<who> | m
     total=$((total + 1))
     pid="$(listener "$p")"
     [ -z "$pid" ] && continue
-    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
-    if [ -n "$real" ] && { [ "$cwd" = "$real" ] || [[ "$cwd" == "$real"/* ]]; }; then
-      up=$((up + 1))
-      continue
-    fi
-    echo "busy::$p is taken by pid $pid ($(basename "$(ps -o comm= -p "$pid")")) running from ${cwd:-an unknown folder}"
-    return
+    foreign "$pid" "$real" && { echo "busy:$(holder "$p" "$pid")"; return; }
+    up=$((up + 1))
   done
   if [ "$up" -eq "$total" ]; then echo running; return; fi
+  for p in $OPT_PORTS; do  # the launch command is about to run: it touches these too
+    pid="$(listener "$p")"
+    [ -n "$pid" ] && foreign "$pid" "$real" && { echo "busy:$(holder "$p" "$pid")"; return; }
+  done
   why="$(not_installed "$1")"
   if [ -n "$why" ]; then echo "missing:$why"
   elif [ "$up" -gt 0 ]; then echo partial
@@ -145,7 +162,7 @@ all_listening() { local p; for p in $PORTS; do [ -n "$(listener "$p")" ] || retu
 
 langfuse_link() {  # $1 = folder; the Langfuse project its .env keys belong to
   local base id pk sk
-  base="$(env_value "$1/.env" LANGFUSE_BASE_URL)"; base="${base:-https://cloud.langfuse.com}"; base="${base%/}"
+  base="$(env_value "$1/.env" LANGFUSE_BASE_URL)"; base="${base:-https://us.cloud.langfuse.com}"; base="${base%/}"  # the demos' default
   id="$(env_value "$1/.env" LANGFUSE_PROJECT_ID)"
   if [ -z "$id" ]; then
     pk="$(env_value "$1/.env" LANGFUSE_PUBLIC_KEY)"; sk="$(env_value "$1/.env" LANGFUSE_SECRET_KEY)"
@@ -209,7 +226,13 @@ case "$state" in
     echo "✗ $NAME is not installed: ${state#missing:}"
     echo "  Not started. Install it there (demo.yaml commands.install) or set $NAME=<folder> in .claude/demo-homes."
     exit 1 ;;
-  partial) echo "• $NAME is partly up (ports $PORTS); running its launch command to start the rest" ;;
+  partial)
+    if [ "$MODE" = fg ]; then  # one process binds every port, and it will not start while any is taken
+      echo "✗ $NAME is partly up: of ports $PORTS, only some answer."
+      echo "  Not started. Stop the part that is running, then launch again."
+      exit 1
+    fi
+    echo "• $NAME is partly up (ports $PORTS); running its launch command to start the rest" ;;
 esac
 
 # Shell-exported Langfuse keys outrank the demo's .env in several demos (see CLAUDE.md).

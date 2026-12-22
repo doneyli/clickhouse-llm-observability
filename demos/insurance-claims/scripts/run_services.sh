@@ -9,15 +9,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p logs
-# Stop only this demo's own services: another app can hold one of these ports (Okta Verify listens on 8769).
+# Stop only this folder's own services: another app can hold one of these ports (Okta Verify listens
+# on 8769), and another checkout of this demo can run its own copies.
+HERE="$(pwd -P)"
 stop_port() {
   local pid
   for pid in $(lsof -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null); do
-    ps -o command= -p "$pid" | grep -qE 'claims\.mcp_server|doc_intake\.service|portal\.server:app' && kill "$pid" 2>/dev/null
+    [ "$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)" = "$HERE" ] || continue
+    ps -o command= -p "$pid" | grep -qE 'claims\.mcp_server|doc_intake\.service|portal\.server:app' \
+      && { kill "$pid" 2>/dev/null || true; }
   done
   return 0
 }
-for p in 8767 9210 8095 8768 9211 8770; do stop_port $p; done
+# 8769 was the annuities MCP port before 8770; still stopped so an old server does not linger.
+for p in 8767 9210 8095 8768 9211 8770 8769; do stop_port $p; done
 [ "${1:-}" = "stop" ] && { echo "stopped"; exit 0; }
 sleep 1
 # Services for the self-hosted Enterprise target run as a second set (their spans export to :3200).
